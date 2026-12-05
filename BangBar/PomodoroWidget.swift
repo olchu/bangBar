@@ -20,16 +20,12 @@ struct PomodoroWidget: View {
 
     var body: some View {
         ZStack {
-            ForEach(0..<tickCount, id: \.self) { i in
-                let angle = Double(i) / Double(tickCount) * 360.0 - 90.0
-                let isActive = Double(i) / Double(tickCount) < service.progress
-
-                RoundedRectangle(cornerRadius: 1)
-                    .fill(isActive ? accentColor : accentColor.opacity(0.18))
-                    .frame(width: 2, height: isActive ? 7 : 5)
-                    .offset(y: -outerRadius)
-                    .rotationEffect(.degrees(angle))
-            }
+            PomodoroTickRing(
+                activeTicks: service.activeTicks(of: tickCount),
+                tickCount: tickCount,
+                outerRadius: outerRadius,
+                accentColor: accentColor
+            )
             .allowsHitTesting(false)
 
             Button(action: service.togglePlayPause) {
@@ -129,7 +125,7 @@ struct CompactPomodoroWidget: View {
                 Spacer(minLength: 56)
 
                 CompactPomodoroProgressRing(
-                    progress: service.progress,
+                    activeTicks: service.activeTicks(of: tickCount),
                     accentColor: accentColor,
                     tickCount: tickCount
                 )
@@ -144,8 +140,36 @@ struct CompactPomodoroWidget: View {
     }
 }
 
+private extension PomodoroService {
+    /// Rings take whole ticks rather than progress, so the per-second countdown leaves them, and the compact
+    /// ring's shadow, untouched until the next tick lights up.
+    func activeTicks(of tickCount: Int) -> Int {
+        (0..<tickCount).count(where: { Double($0) / Double(tickCount) < progress })
+    }
+}
+
+private struct PomodoroTickRing: View {
+    let activeTicks: Int
+    let tickCount: Int
+    let outerRadius: CGFloat
+    let accentColor: Color
+
+    var body: some View {
+        ForEach(0..<tickCount, id: \.self) { i in
+            let angle = Double(i) / Double(tickCount) * 360.0 - 90.0
+            let isActive = i < activeTicks
+
+            RoundedRectangle(cornerRadius: 1)
+                .fill(isActive ? accentColor : accentColor.opacity(0.18))
+                .frame(width: 2, height: isActive ? 7 : 5)
+                .offset(y: -outerRadius)
+                .rotationEffect(.degrees(angle))
+        }
+    }
+}
+
 private struct CompactPomodoroProgressRing: View {
-    let progress: Double
+    let activeTicks: Int
     let accentColor: Color
     let tickCount: Int
 
@@ -160,7 +184,7 @@ private struct CompactPomodoroProgressRing: View {
 
                 ForEach(0..<tickCount, id: \.self) { index in
                     let angle = Double(index) / Double(tickCount) * 360.0 - 90.0
-                    let isActive = Double(index) / Double(tickCount) < progress
+                    let isActive = index < activeTicks
 
                     RoundedRectangle(cornerRadius: 1)
                         .fill(isActive ? accentColor : accentColor.opacity(0.2))

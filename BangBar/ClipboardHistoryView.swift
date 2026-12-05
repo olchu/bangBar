@@ -317,11 +317,9 @@ private struct ClipboardTextRow: View {
                     .lineLimit(1)
                     .frame(maxWidth: .infinity, alignment: .leading)
 
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text(elapsedTime(at: context.date))
-                        .font(.system(size: 8, weight: .semibold, design: .monospaced))
-                        .foregroundStyle(accentColor.opacity(0.78))
-                }
+                ElapsedTimeLabel(since: item.createdAt)
+                    .font(.system(size: 8, weight: .semibold, design: .monospaced))
+                    .foregroundStyle(accentColor.opacity(0.78))
             }
 
             if didCopy {
@@ -404,18 +402,6 @@ private struct ClipboardTextRow: View {
         }
         .font(.system(size: 9, weight: .semibold))
         .buttonStyle(.plain)
-    }
-
-    private func elapsedTime(at date: Date) -> String {
-        let seconds = max(Int(date.timeIntervalSince(item.createdAt)), 0)
-        if seconds < 60 { return "\(seconds) sec" }
-
-        let minutes = seconds / 60
-        if minutes < 60 { return "\(minutes) min" }
-
-        let hours = minutes / 60
-        if hours < 24 { return "\(hours) hr" }
-        return "\(hours / 24) d"
     }
 }
 
@@ -703,26 +689,6 @@ private struct ClipboardHistoryCard: View {
         }
     }
 
-    private func elapsedTime(at date: Date) -> String {
-        let seconds = max(Int(date.timeIntervalSince(item.createdAt)), 0)
-
-        if seconds < 60 {
-            return "\(seconds) sec"
-        }
-
-        let minutes = seconds / 60
-        if minutes < 60 {
-            return "\(minutes) min"
-        }
-
-        let hours = minutes / 60
-        if hours < 24 {
-            return "\(hours) hr"
-        }
-
-        return "\(hours / 24) d"
-    }
-
     private var metadataOverlay: some View {
         ZStack(alignment: .bottom) {
             if item.kind == .image {
@@ -734,10 +700,8 @@ private struct ClipboardHistoryCard: View {
             }
 
             HStack {
-                TimelineView(.periodic(from: .now, by: 1)) { context in
-                    Text(elapsedTime(at: context.date))
-                        .lineLimit(1)
-                }
+                ElapsedTimeLabel(since: item.createdAt)
+                    .lineLimit(1)
 
                 Spacer()
 
@@ -781,5 +745,51 @@ private struct ClipboardCardButtonStyle: ButtonStyle {
             .scaleEffect(configuration.isPressed ? 0.97 : 1)
             .opacity(configuration.isPressed ? 0.72 : 1)
             .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
+    }
+}
+
+/// Redrawn only when the text changes: a 1 s timeline on every row woke the app each second for labels
+/// that change once a minute or less.
+private struct ElapsedTimeLabel: View {
+    let since: Date
+
+    var body: some View {
+        TimelineView(ElapsedTimeSchedule(start: since)) { context in
+            Text(Self.text(since: since, at: context.date))
+        }
+    }
+
+    private static func text(since start: Date, at date: Date) -> String {
+        let elapsed = max(date.timeIntervalSince(start), 0)
+        let unit = ElapsedTimeSchedule.unit(for: elapsed)
+        return "\(Int(elapsed / unit.seconds)) \(unit.suffix)"
+    }
+}
+
+private struct ElapsedTimeSchedule: TimelineSchedule {
+    let start: Date
+
+    func entries(from startDate: Date, mode: TimelineScheduleMode) -> AnyIterator<Date> {
+        var next = startDate
+        return AnyIterator {
+            defer { next = nextChange(after: next) }
+            return next
+        }
+    }
+
+    /// The label's unit, shared by its text and this schedule so the two always change together.
+    static func unit(for elapsed: TimeInterval) -> (seconds: TimeInterval, suffix: String) {
+        switch elapsed {
+        case ..<60: (1, "sec")
+        case ..<3_600: (60, "min")
+        case ..<86_400: (3_600, "hr")
+        default: (86_400, "d")
+        }
+    }
+
+    private func nextChange(after date: Date) -> Date {
+        let elapsed = max(date.timeIntervalSince(start), 0)
+        let unit = Self.unit(for: elapsed).seconds
+        return start + ((elapsed / unit).rounded(.down) + 1) * unit
     }
 }

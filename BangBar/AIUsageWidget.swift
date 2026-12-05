@@ -33,9 +33,7 @@ struct AIUsageWidget: View {
         .task(id: isActive) {
             guard isActive else { return }
             while !Task.isCancelled {
-                let needsRetry = await service.refresh()
-                let interval = needsRetry ? AIUsageService.retryInterval : AIUsageService.refreshInterval
-
+                let interval = await service.refreshIfDue()
                 do {
                     try await Task.sleep(for: interval)
                 } catch {

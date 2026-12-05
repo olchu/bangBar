@@ -1,5 +1,4 @@
 import AppKit
-import ImageIO
 
 /// Now Playing info for an app other than the players: the playing browser tab when it can be found,
 /// otherwise the app's name and icon.
@@ -282,8 +281,6 @@ nonisolated enum WebMediaLookup {
 
     private static let pageByteLimit = 512 * 1024
     private static let headCheckInterval = 16 * 1024
-    /// About twice the largest artwork on screen.
-    private static let thumbnailPixelSize = 320
 
     private static let youtubeOEmbed = "https://www.youtube.com/oembed?format=json&url="
     private static let oEmbedEndpoints = [
@@ -425,16 +422,8 @@ nonisolated enum WebMediaLookup {
             .reduce(text) { $0.replacingOccurrences(of: $1.0, with: $1.1) }
     }
 
-    /// Decoded and scaled here, off the main thread, so a large og:image is never kept or drawn at full size.
     static func thumbnail(at url: URL) async -> CGImage? {
-        guard let (data, _) = try? await session.data(from: url),
-              let source = CGImageSourceCreateWithData(data as CFData, nil) else { return nil }
-        let options: [CFString: Any] = [
-            kCGImageSourceCreateThumbnailFromImageAlways: true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
-            kCGImageSourceShouldCacheImmediately: true,
-            kCGImageSourceThumbnailMaxPixelSize: thumbnailPixelSize
-        ]
-        return CGImageSourceCreateThumbnailAtIndex(source, 0, options as CFDictionary)
+        guard let (data, _) = try? await session.data(from: url) else { return nil }
+        return ImageThumbnail.make(from: data)
     }
 }

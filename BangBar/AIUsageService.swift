@@ -33,10 +33,12 @@ private enum AIUsageFetchOutcome {
 
 @MainActor
 final class AIUsageService: ObservableObject {
-    static let refreshInterval: Duration = .seconds(5 * 60)
+    private static let refreshInterval: Duration = .seconds(5 * 60)
     /// Right after boot the network can still be coming up when the first fetch fires;
     /// retry quickly instead of leaving the widget empty for a full refreshInterval.
-    static let retryInterval: Duration = .seconds(15)
+    private static let retryInterval: Duration = .seconds(15)
+    /// Hovering the notch opens the panel many times a minute; fresher data than this is shown as is.
+    private static let minimumRefreshAge: Duration = .seconds(60)
 
     @Published private(set) var codex: AIProviderUsage?
     @Published private(set) var claude: AIProviderUsage?
@@ -45,9 +47,22 @@ final class AIUsageService: ObservableObject {
     /// so each provider is left alone until its Retry-After has passed.
     private var codexBlockedUntil: Date?
     private var claudeBlockedUntil: Date?
+    /// A monotonic clock, so setting the system time back can't make the last refresh look recent for hours.
+    private var lastRefreshAt: ContinuousClock.Instant?
 
-    @discardableResult
-    func refresh() async -> Bool {
+    /// Refreshes unless the last complete refresh is recent, and returns how long to wait before calling again.
+    func refreshIfDue() async -> Duration {
+        if let lastRefreshAt {
+            let age = ContinuousClock.now - lastRefreshAt
+            if age < Self.minimumRefreshAge { return Self.refreshInterval - age }
+        }
+        let needsRetry = await refresh()
+        // Closing the panel cancels the fetch, which reads as a transient failure; that is not a fresh refresh.
+        if !needsRetry && !Task.isCancelled { lastRefreshAt = .now }
+        return needsRetry ? Self.retryInterval : Self.refreshInterval
+    }
+
+    private func refresh() async -> Bool {
         let now = Date()
         let skipCodex = codexBlockedUntil.map { now < $0 } ?? false
         let skipClaude = claudeBlockedUntil.map { now < $0 } ?? false

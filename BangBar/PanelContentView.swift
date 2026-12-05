@@ -41,7 +41,7 @@ struct PanelContentView: View {
 
     var body: some View {
         let pages = activeWidgetPages()
-        let timeUpdateInterval = timeUpdateInterval(for: pages[state.currentPage])
+        let visibleClockWidgets = visibleClockWidgets(in: pages[state.currentPage])
         GeometryReader { geo in
             let hideExpandedArtwork = if let heroProgress = state.artworkHeroProgress {
                 heroProgress < 0.995
@@ -135,11 +135,13 @@ struct PanelContentView: View {
         .animation(state.isExpanded ? PanelLayout.expansionSpring : PanelLayout.collapseFadeAnimation, value: state.isExpanded)
         .animation(.spring(response: 0.34, dampingFraction: 0.82), value: state.isCompact)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .onChange(of: timeUpdateInterval, initial: true) { _, interval in
-            panelClock.setUpdateInterval(interval)
-            if interval == 1 {
+        .onChange(of: !visibleClockWidgets.isEmpty, initial: true) { _, isNeeded in
+            panelClock.setRunning(isNeeded)
+        }
+        .onChange(of: visibleClockWidgets.contains(.clock), initial: true) { _, showsClock in
+            if showsClock {
                 calendarEvents.start()
-                calendarEvents.refreshIfNeeded(now: panelClock.date)
+                calendarEvents.refreshIfNeeded(now: Date())
             }
         }
         .onAppear {
@@ -190,16 +192,9 @@ struct PanelContentView: View {
         return state.collapsedScale
     }
 
-    private func timeUpdateInterval(for visibleWidgets: [BangBarWidget]) -> TimeInterval? {
-        guard state.isExpanded,
-              state.contentVisible,
-              !showsPanelSurface else {
-            return nil
-        }
-
-        if visibleWidgets.contains(.clock) { return 1 }
-        if visibleWidgets.contains(.moon) || visibleWidgets.contains(.countdown) { return 60 }
-        return nil
+    private func visibleClockWidgets(in visibleWidgets: [BangBarWidget]) -> [BangBarWidget] {
+        guard state.isExpanded, state.contentVisible, !showsPanelSurface else { return [] }
+        return visibleWidgets.filter { [.clock, .moon, .countdown].contains($0) }
     }
 
     @ViewBuilder
@@ -345,7 +340,7 @@ struct PanelContentView: View {
                             isPanelContentVisible: isActive
                         )
                         .onChange(of: date) { _, date in
-                            // The clock also ticks (every 60 s) for Moon/Countdown while this page is off-screen.
+                            // The shared clock also ticks for Moon/Countdown while this page is off-screen.
                             if isActive {
                                 calendarEvents.refreshIfNeeded(now: date)
                             }
@@ -464,24 +459,25 @@ private final class PanelClock: ObservableObject {
     @Published private(set) var date = Date()
 
     private var timer: Timer?
-    private var updateInterval: TimeInterval?
 
     deinit {
         timer?.invalidate()
     }
 
-    func setUpdateInterval(_ interval: TimeInterval?) {
-        guard interval != updateInterval else { return }
+    /// Ticks on each minute boundary: every widget reading the clock shows minutes at most.
+    func setRunning(_ isRunning: Bool) {
+        guard isRunning != (timer != nil) else { return }
         stop()
-        guard let interval else { return }
+        guard isRunning else { return }
 
-        updateInterval = interval
         date = Date()
-        let timer = Timer(timeInterval: interval, repeats: true) { [weak self] _ in
+        let nextMinute = Calendar.current.nextDate(after: date, matching: DateComponents(second: 0), matchingPolicy: .nextTime) ?? date
+        let timer = Timer(fire: nextMinute, interval: 60, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated {
                 self?.date = Date()
             }
         }
+        timer.tolerance = 0.2
         RunLoop.main.add(timer, forMode: .common)
         self.timer = timer
     }
@@ -489,7 +485,6 @@ private final class PanelClock: ObservableObject {
     func stop() {
         timer?.invalidate()
         timer = nil
-        updateInterval = nil
     }
 }
 

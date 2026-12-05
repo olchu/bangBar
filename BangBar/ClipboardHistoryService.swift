@@ -221,18 +221,7 @@ final class ClipboardHistoryService: ObservableObject {
             return cached
         }
 
-        let url = imagesDirectory.appendingPathComponent(fileName) as CFURL
-        guard let source = CGImageSourceCreateWithURL(url, nil),
-              let cgImage = CGImageSourceCreateThumbnailAtIndex(
-                source,
-                0,
-                [
-                    kCGImageSourceCreateThumbnailFromImageAlways: true,
-                    kCGImageSourceCreateThumbnailWithTransform: true,
-                    kCGImageSourceThumbnailMaxPixelSize: 320,
-                    kCGImageSourceShouldCacheImmediately: true
-                ] as CFDictionary
-              ) else {
+        guard let cgImage = ImageThumbnail.make(contentsOf: imagesDirectory.appendingPathComponent(fileName)) else {
             return nil
         }
 

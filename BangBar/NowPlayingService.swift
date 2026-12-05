@@ -699,13 +699,19 @@ final class NowPlayingService: NSObject, ObservableObject {
             guard !hint.isEmpty,
                   let url = URL(string: hint),
                   let data = try? Data(contentsOf: url) else { return nil }
-            return NSImage(data: data)
+            return ImageThumbnail.make(from: data).map(artwork)
         case .appleMusic:
-            if !hint.isEmpty, let img = NSImage(contentsOfFile: hint) {
-                return img
+            if !hint.isEmpty, let image = ImageThumbnail.make(contentsOf: URL(fileURLWithPath: hint)).map(artwork) {
+                return image
             }
             return allowsFallback ? fetchITunesArtwork(title: title, artist: artist) : nil
         }
+    }
+
+    /// Covers go through `ImageThumbnail`: Apple Music embeds them at up to 3000 px, which would stay decoded
+    /// and be downscaled on every composite.
+    private nonisolated static func artwork(_ image: CGImage) -> NSImage {
+        NSImage(cgImage: image, size: .zero)
     }
 
     private nonisolated static func fetchITunesArtwork(title: String, artist: String) -> NSImage? {
@@ -720,7 +726,7 @@ final class NowPlayingService: NSObject, ObservableObject {
         let hiRes = artworkUrl.replacingOccurrences(of: "100x100bb", with: "300x300bb")
         guard let imgUrl = URL(string: hiRes),
               let imgData = try? Data(contentsOf: imgUrl) else { return nil }
-        return NSImage(data: imgData)
+        return ImageThumbnail.make(from: imgData).map(artwork)
     }
 
     func togglePlayPause() {
