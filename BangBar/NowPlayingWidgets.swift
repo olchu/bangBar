@@ -260,11 +260,9 @@ struct CompactNowPlayingWidget: View {
                 }
                 HStack {
                     Spacer()
-                    LivePlayingIndicator(
-                        levels: service.audioLevels,
-                        isPlaying: service.info.isPlaying,
-                        maxHeight: indicatorHeight,
-                        isLive: musicVisualizerMode == .live
+                    PlayingIndicator(
+                        levels: musicVisualizerMode == .live ? service.audioLevels : nil,
+                        isPlaying: service.info.isPlaying
                     )
                         .frame(width: indicatorWidth, height: indicatorHeight)
                         .scaleEffect(shouldShowIndicator ? 1.0 : 0.28)
@@ -427,77 +425,6 @@ struct ArtworkHeroView: View {
 
     private func interpolate(from start: CGFloat, to end: CGFloat, progress: CGFloat) -> CGFloat {
         start + (end - start) * progress
-    }
-}
-
-/// Observes only the audio levels, so 12.5 Hz level updates re-render the bars and not the whole compact widget.
-private struct LivePlayingIndicator: View {
-    @ObservedObject var levels: LiveAudioLevels
-    let isPlaying: Bool
-    let maxHeight: CGFloat
-    let isLive: Bool
-
-    var body: some View {
-        PlayingIndicator(isPlaying: isPlaying, maxHeight: maxHeight, liveLevels: isLive ? levels.values : nil)
-    }
-}
-
-struct PlayingIndicator: View {
-    let isPlaying: Bool
-    let maxHeight: CGFloat
-    let liveLevels: [Double]?
-
-    @State private var isAnimating = false
-    private let idleHeights: [CGFloat] = [0.46, 0.68, 0.86, 0.58]
-    private let activeHeights: [CGFloat] = [0.88, 0.42, 0.72, 0.96]
-
-    var body: some View {
-        HStack(alignment: .bottom, spacing: 3) {
-            ForEach(idleHeights.indices, id: \.self) { index in
-                RoundedRectangle(cornerRadius: 2)
-                    .fill(Color.white.opacity(playingOpacity))
-                    .frame(width: 2.5, height: maxHeight)
-                    .scaleEffect(y: heightMultiplier(for: index), anchor: .bottom)
-                    .animation(
-                        animation(for: index),
-                        value: animationValue(for: index)
-                    )
-            }
-        }
-        .onAppear {
-            isAnimating = isPlaying
-        }
-        .onChange(of: isPlaying) { _, newValue in
-            isAnimating = newValue
-        }
-    }
-
-    private func heightMultiplier(for index: Int) -> CGFloat {
-        guard isPlaying else { return idleHeights[index] }
-        if let liveLevels, liveLevels.indices.contains(index) {
-            return 0.08 + CGFloat(liveLevels[index]) * 0.92
-        }
-        return isAnimating ? activeHeights[index] : idleHeights[index]
-    }
-
-    private func animation(for index: Int) -> Animation {
-        if liveLevels != nil {
-            return .linear(duration: 0.1)
-        }
-        return isPlaying
-            ? .easeInOut(duration: 0.46 + Double(index) * 0.08)
-                .repeatForever(autoreverses: true)
-                .delay(Double(index) * 0.07)
-            : .easeOut(duration: 0.18)
-    }
-
-    private func animationValue(for index: Int) -> CGFloat {
-        heightMultiplier(for: index)
-    }
-
-    private var playingOpacity: Double {
-        guard isPlaying else { return 0.16 }
-        return liveLevels == nil ? 0.36 : 0.58
     }
 }
 

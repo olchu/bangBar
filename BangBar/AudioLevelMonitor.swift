@@ -8,6 +8,9 @@ nonisolated final class AudioLevelMonitor: @unchecked Sendable {
     private static let logger = Logger(subsystem: "BangBar", category: "AudioLevelMonitor")
     private static let updateIntervalNanoseconds: UInt64 = 80_000_000
     private static let sampleStride = 2
+    /// About 23 wake-ups a second at 48 kHz instead of ~94 with the device default. The 80 ms gate now lands on
+    /// every second buffer, so levels publish at ~11.7 Hz (48 kHz) or ~10.8 Hz (44.1 kHz).
+    private static let bufferFrameSize: UInt32 = 2_048
     private static let bandFrequencies: [[Double]] = [
         [80, 140, 220],
         [320, 500, 760],
@@ -44,7 +47,12 @@ nonisolated final class AudioLevelMonitor: @unchecked Sendable {
         stop()
 
         do {
-            let tap = try ProcessAudioTap(bundleIdentifier: bundleIdentifier, name: "BangBar Music Levels", queue: audioQueue) {
+            let tap = try ProcessAudioTap(
+                bundleIdentifier: bundleIdentifier,
+                name: "BangBar Music Levels",
+                queue: audioQueue,
+                bufferFrameSize: Self.bufferFrameSize
+            ) {
                 [weak self] in self?.process($0)
             }
             effectiveSampleRate = tap.sampleRate / Double(Self.sampleStride)
