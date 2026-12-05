@@ -7,7 +7,6 @@ struct SystemWidget: View {
     let isActive: Bool
     @StateObject private var metrics = SystemMetricsService()
     @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
-    @State private var isPulsing = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -22,7 +21,8 @@ struct SystemWidget: View {
 
                 Spacer()
 
-                PulsingStatusDot(color: statusColor, isPulsing: isPulsing)
+                PulsingStatusDot(color: NSColor(statusColor), isPulsing: isActive)
+                    .frame(width: 22, height: 22)
 
                 Text(metrics.statusLabel)
                     .font(.system(size: 11, weight: .semibold, design: .monospaced))
@@ -37,8 +37,7 @@ struct SystemWidget: View {
                     title: "CPU",
                     value: metrics.cpuLabel,
                     history: metrics.cpuHistory,
-                    color: accentColor,
-                    isPulsing: isPulsing
+                    color: accentColor
                 )
 
                 Rectangle()
@@ -49,8 +48,7 @@ struct SystemWidget: View {
                     title: "RAM",
                     value: metrics.memoryLabel,
                     history: metrics.memoryHistory,
-                    color: accentColor,
-                    isPulsing: isPulsing
+                    color: accentColor
                 )
             }
             .frame(height: 57)
@@ -94,7 +92,6 @@ struct SystemWidget: View {
         }
         .onDisappear {
             metrics.stop()
-            isPulsing = false
         }
     }
 
@@ -120,20 +117,10 @@ struct SystemWidget: View {
     }
 
     private func updateActivity() {
-        guard isActive else {
+        if isActive {
+            metrics.start()
+        } else {
             metrics.stop()
-            var transaction = Transaction(animation: nil)
-            transaction.disablesAnimations = true
-            withTransaction(transaction) {
-                isPulsing = false
-            }
-            return
-        }
-
-        metrics.start()
-        guard !isPulsing else { return }
-        withAnimation(.easeInOut(duration: 1.55).repeatForever(autoreverses: true)) {
-            isPulsing = true
         }
     }
 
@@ -144,23 +131,101 @@ struct SystemWidget: View {
     }
 }
 
-private struct PulsingStatusDot: View {
-    let color: Color
+/// A Core Animation pulse: a repeatForever SwiftUI animation re-lays out the whole panel every display frame.
+private struct PulsingStatusDot: NSViewRepresentable {
+    let color: NSColor
     let isPulsing: Bool
 
-    var body: some View {
-        ZStack {
-            Circle()
-                .stroke(color.opacity(isPulsing ? 0.16 : 0.42), lineWidth: 1)
-                .frame(width: 19, height: 19)
-                .scaleEffect(isPulsing ? 1.32 : 0.9)
+    func makeNSView(context: Context) -> PulsingStatusDotView {
+        PulsingStatusDotView()
+    }
 
-            Circle()
-                .fill(color)
-                .frame(width: 6, height: 6)
-                .shadow(color: color.opacity(isPulsing ? 0.9 : 0.45), radius: isPulsing ? 7 : 3)
+    func updateNSView(_ view: PulsingStatusDotView, context: Context) {
+        view.update(color: color, isPulsing: isPulsing)
+    }
+}
+
+private final class PulsingStatusDotView: NSView {
+    private static let pulseKey = "pulse"
+
+    private let ring = CALayer()
+    private let dot = CALayer()
+    private var isPulsing = false
+
+    /// Starts in the resting look the pulse breathes out of.
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        ring.bounds = CGRect(x: 0, y: 0, width: 19, height: 19)
+        ring.cornerRadius = 9.5
+        ring.borderWidth = 1
+        ring.opacity = 0.42
+        ring.transform = CATransform3DMakeScale(0.9, 0.9, 1)
+        dot.bounds = CGRect(x: 0, y: 0, width: 6, height: 6)
+        dot.cornerRadius = 3
+        dot.shadowOffset = .zero
+        dot.shadowOpacity = 0.45
+        dot.shadowRadius = 3
+        let noActions: [String: CAAction] = [
+            "position": NSNull(), "borderColor": NSNull(), "backgroundColor": NSNull(), "shadowColor": NSNull()
+        ]
+        for layer in [ring, dot] {
+            layer.actions = noActions
+            self.layer?.addSublayer(layer)
         }
-        .frame(width: 22, height: 22)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        let center = CGPoint(x: bounds.midX, y: bounds.midY)
+        ring.position = center
+        dot.position = center
+    }
+
+    /// The pulse runs only while on screen; a window that comes back restarts it.
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        applyPulse()
+    }
+
+    func update(color: NSColor, isPulsing: Bool) {
+        ring.borderColor = color.cgColor
+        dot.backgroundColor = color.cgColor
+        dot.shadowColor = color.cgColor
+        guard isPulsing != self.isPulsing else { return }
+        self.isPulsing = isPulsing
+        applyPulse()
+    }
+
+    private func applyPulse() {
+        ring.removeAnimation(forKey: Self.pulseKey)
+        dot.removeAnimation(forKey: Self.pulseKey)
+        guard isPulsing, window != nil else { return }
+        ring.add(pulse([("opacity", 0.42, 0.16), ("transform.scale", 0.9, 1.32)]), forKey: Self.pulseKey)
+        dot.add(pulse([("shadowOpacity", 0.45, 0.9), ("shadowRadius", 3, 7)]), forKey: Self.pulseKey)
+    }
+
+    private func pulse(_ properties: [(keyPath: String, from: CGFloat, to: CGFloat)]) -> CAAnimationGroup {
+        let group = CAAnimationGroup()
+        group.animations = properties.map { property in
+            let animation = CABasicAnimation(keyPath: property.keyPath)
+            animation.fromValue = property.from
+            animation.toValue = property.to
+            return animation
+        }
+        group.duration = 1.55
+        group.autoreverses = true
+        group.repeatCount = .infinity
+        group.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
+        group.preferredFrameRateRange = .ambientAnimation
+        return group
     }
 }
 
@@ -169,7 +234,6 @@ private struct SystemMetricCard: View {
     let value: String
     let history: [Double]
     let color: Color
-    let isPulsing: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -185,7 +249,7 @@ private struct SystemMetricCard: View {
                     .foregroundStyle(.white.opacity(0.82))
             }
 
-            MetricSparkline(values: history, color: color, isPulsing: isPulsing)
+            MetricSparkline(values: history, color: color)
         }
     }
 }
@@ -193,7 +257,6 @@ private struct SystemMetricCard: View {
 private struct MetricSparkline: View {
     let values: [Double]
     let color: Color
-    let isPulsing: Bool
 
     var body: some View {
         GeometryReader { geometry in
@@ -210,13 +273,13 @@ private struct MetricSparkline: View {
                     )
 
                 SparklineShape(values: values)
-                    .stroke(color.opacity(isPulsing ? 0.78 : 1), style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-                    .shadow(color: color.opacity(isPulsing ? 0.32 : 0.62), radius: isPulsing ? 2 : 4)
+                    .stroke(color, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
+                    .shadow(color: color.opacity(0.62), radius: 4)
 
                 Circle()
                     .fill(color)
                     .frame(width: 4, height: 4)
-                    .shadow(color: color.opacity(0.9), radius: isPulsing ? 5 : 2)
+                    .shadow(color: color.opacity(0.9), radius: 2)
                     .position(endpoint(in: geometry.size))
             }
         }

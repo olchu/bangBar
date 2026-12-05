@@ -307,7 +307,11 @@ final class LiveAudioLevels: ObservableObject {
 final class NowPlayingService: NSObject, ObservableObject {
     private static let logger = Logger(subsystem: "BangBar", category: "NowPlaying")
     private static let visiblePollInterval: TimeInterval = 10
-    private static let backgroundPollInterval: TimeInterval = 30
+    /// Players post a notification for every play, pause and track change, so while the panel is closed a poll
+    /// is only a rare safety net during playback, and a paused player is not polled at all.
+    private static let backgroundPollInterval: TimeInterval = 300
+    /// A player that stopped answering mid-playback posts no notification to recover from.
+    private static let unansweredPlayerPollInterval: TimeInterval = 30
     /// Players post several notifications per track change; one refresh covers the burst.
     private static let notificationCoalescingDelay: TimeInterval = 0.2
     private static let artworkRetryDelay: TimeInterval = 1
@@ -352,6 +356,8 @@ final class NowPlayingService: NSObject, ObservableObject {
     private var pollTimer: Timer?
     private var tickTimer: Timer?
     private var activePlayer: MusicPlayer?
+    /// A still running player that was playing when its state last failed to come back, as when osascript times out.
+    private var unansweredPlayer: MusicPlayer?
     private var detailsKey: String?
     /// Artwork fetches used for a track; once past the maximum the artwork is final, found or not.
     private var artworkAttempts: (key: String, count: Int)?
@@ -380,7 +386,7 @@ final class NowPlayingService: NSObject, ObservableObject {
         observePlayers()
         observeOtherAudio()
         poll()
-        schedulePollTimer()
+        updatePollTimer()
     }
 
     deinit {
@@ -456,13 +462,25 @@ final class NowPlayingService: NSObject, ObservableObject {
         DispatchQueue.main.asyncAfter(deadline: .now() + delay, execute: work)
     }
 
-    private func schedulePollTimer() {
+    private func updatePollTimer() {
+        let interval: TimeInterval? = if positionUpdatesRequested {
+            Self.visiblePollInterval
+        } else if playerInfo?.isPlaying == true {
+            Self.backgroundPollInterval
+        } else if unansweredPlayer != nil {
+            Self.unansweredPlayerPollInterval
+        } else {
+            nil
+        }
+        guard interval != pollTimer?.timeInterval else { return }
         pollTimer?.invalidate()
-        let interval = positionUpdatesRequested ? Self.visiblePollInterval : Self.backgroundPollInterval
-        pollTimer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
+        pollTimer = nil
+        guard let interval else { return }
+        let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             self?.poll()
         }
-        pollTimer?.tolerance = interval / 6
+        timer.tolerance = interval / 6
+        pollTimer = timer
     }
 
     private func poll(refreshingDetails: Bool = false) {
@@ -529,6 +547,11 @@ final class NowPlayingService: NSObject, ObservableObject {
 
     private func apply(_ snapshot: PlayerSnapshot?) {
         guard let snapshot else {
+            if let player = unansweredPlayer ?? (playerInfo?.isPlaying == true ? activePlayer : nil), player.isRunning {
+                unansweredPlayer = player
+            } else {
+                unansweredPlayer = nil
+            }
             activePlayer = nil
             detailsKey = nil
             playerInfo = nil
@@ -538,6 +561,7 @@ final class NowPlayingService: NSObject, ObservableObject {
 
         let state = snapshot.state
         activePlayer = snapshot.player
+        unansweredPlayer = nil
 
         var next = playerInfo ?? NowPlayingInfo()
         next.title = state.title
@@ -622,6 +646,7 @@ final class NowPlayingService: NSObject, ObservableObject {
         if isAvailable != available { isAvailable = available }
         if info != next { info = next }
         updateAudioLevelMonitoring()
+        updatePollTimer()
     }
 
     /// Sends a command to the shown player with optimistic feedback; the refresh after it confirms or reverts the change.
@@ -786,7 +811,8 @@ final class NowPlayingService: NSObject, ObservableObject {
         positionUpdatesRequested = isRequested
         tickTimer?.invalidate()
         tickTimer = nil
-        schedulePollTimer()
+        updatePollTimer()
+        otherAppMedia.isVisible = isRequested
 
         guard isRequested else { return }
         poll()

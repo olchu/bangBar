@@ -19,6 +19,12 @@ struct PlayingIndicator: NSViewRepresentable {
     }
 }
 
+extension CAFrameRateRange {
+    /// Small ambient animations look the same at 30 Hz, and the render server composites a quarter of the frames
+    /// it would at 120 Hz.
+    static let ambientAnimation = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 30)
+}
+
 final class PlayingIndicatorView: NSView {
     private static let idleHeights: [CGFloat] = [0.46, 0.68, 0.86, 0.58]
     private static let activeHeights: [CGFloat] = [0.88, 0.42, 0.72, 0.96]
@@ -27,8 +33,6 @@ final class PlayingIndicatorView: NSView {
     private static let scaleKeyPath = "transform.scale.y"
     private static let pulseKey = "pulse"
     private static let settleDuration: CFTimeInterval = 0.18
-    /// Four 2.5 pt bars look the same at 30 Hz, and the render server composites a quarter of the frames.
-    private static let frameRateRange = CAFrameRateRange(minimum: 10, maximum: 30, preferred: 30)
     private static let linear = CAMediaTimingFunction(name: .linear)
     private static let easeOut = CAMediaTimingFunction(name: .easeOut)
     private static let easeInEaseOut = CAMediaTimingFunction(name: .easeInEaseOut)
@@ -129,7 +133,7 @@ final class PlayingIndicatorView: NSView {
             pulse.autoreverses = true
             pulse.repeatCount = .infinity
             pulse.timingFunction = Self.easeInEaseOut
-            pulse.preferredFrameRateRange = Self.frameRateRange
+            pulse.preferredFrameRateRange = .ambientAnimation
             bar.add(pulse, forKey: Self.pulseKey)
         }
     }
@@ -155,7 +159,7 @@ final class PlayingIndicatorView: NSView {
         animation.toValue = scale
         animation.duration = duration
         animation.timingFunction = timing
-        animation.preferredFrameRateRange = Self.frameRateRange
+        animation.preferredFrameRateRange = .ambientAnimation
         bar.add(animation, forKey: Self.scaleKeyPath)
     }
 }

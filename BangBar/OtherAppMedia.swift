@@ -5,7 +5,9 @@ import ImageIO
 /// otherwise the app's name and icon.
 final class OtherAppMedia {
     private static let fastRefreshInterval: TimeInterval = 5
-    private static let slowRefreshInterval: TimeInterval = 15
+    private static let visibleRefreshInterval: TimeInterval = 15
+    /// Each refresh launches osascript and makes the browser walk all its tabs, so a closed panel refreshes rarely.
+    private static let hiddenRefreshInterval: TimeInterval = 60
     /// Autoplay moves on soon after a page change, so refreshes slow down only once the page has settled.
     private static let settleTime: TimeInterval = 30
     private static let cacheLimit = 8
@@ -15,6 +17,18 @@ final class OtherAppMedia {
 
     /// Called when a refresh changes `info`; `track(_:)` does not call it because its caller reads `info` right after.
     var onChange: (() -> Void)?
+
+    /// Whether the panel shows the page; opening it brings a slow pending refresh forward to when the visible
+    /// cadence would have run it, at once if that has passed.
+    var isVisible = false {
+        didSet {
+            guard isVisible, !oldValue, let timer, timer.isValid, let source else { return }
+            let due = max(0, refreshInterval(for: source) - Date().timeIntervalSince(lastRefreshAt))
+            guard timer.fireDate.timeIntervalSinceNow > due else { return }
+            timer.invalidate()
+            scheduleRefresh(source, after: due)
+        }
+    }
 
     func info(isPlaying: Bool) -> NowPlayingInfo? {
         guard let app else { return nil }
@@ -42,10 +56,12 @@ final class OtherAppMedia {
     }
 
     private var app: AudioApp?
+    private var source: Source?
     private let yandexMusicTracker = YandexMusicTracker()
     private var icon: NSImage?
     private var page: WebMedia?
     private var pageChangedAt = Date.distantPast
+    private var lastRefreshAt = Date.distantPast
     private var timer: Timer?
     private var refreshTask: Task<Void, Never>?
     /// Lookups by media key, so a refresh of the same page or a return to it costs no network request.
@@ -66,7 +82,8 @@ final class OtherAppMedia {
         refreshTask = nil
         page = nil
         icon = app.flatMap { NSRunningApplication(processIdentifier: $0.processIdentifier)?.icon }
-        guard let app, let source = Source(bundleIdentifier: app.bundleIdentifier) else { return }
+        source = app.flatMap { Source(bundleIdentifier: $0.bundleIdentifier) }
+        guard let source else { return }
         refresh(source)
     }
 
@@ -88,6 +105,7 @@ final class OtherAppMedia {
                 pageChangedAt = Date()
                 onChange?()
             }
+            lastRefreshAt = Date()
             scheduleRefresh(source, after: refreshInterval(for: source))
         }
     }
@@ -96,7 +114,8 @@ final class OtherAppMedia {
         switch source {
         case .browser:
             let isSettled = Date().timeIntervalSince(pageChangedAt) > Self.settleTime
-            return isSettled ? Self.slowRefreshInterval : Self.fastRefreshInterval
+            guard isSettled else { return Self.fastRefreshInterval }
+            return isVisible ? Self.visibleRefreshInterval : Self.hiddenRefreshInterval
         case .yandexMusic:
             return Self.yandexMusicRefreshInterval
         }

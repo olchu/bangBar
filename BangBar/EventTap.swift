@@ -8,12 +8,13 @@ enum EventTapDecision {
 }
 
 /// An event tap on the main run loop, session level unless told otherwise. While `isEnabled` it installs as soon as Accessibility is granted,
-/// removes itself when Accessibility is revoked (polling for both), and turns itself back on when macOS disables
+/// removes itself when Accessibility is revoked (watching for both), and turns itself back on when macOS disables
 /// it after a slow callback.
-final class EventTap {
+final class EventTap: NSObject {
     typealias Handler = (_ type: CGEventType, _ event: CGEvent, _ proxy: CGEventTapProxy) -> EventTapDecision
 
     private static let logger = Logger(subsystem: "BangBar", category: "EventTap")
+    private static let accessibilityChangedNotification = NSNotification.Name("com.apple.accessibility.api")
 
     private let name: String
     private let location: CGEventTapLocation
@@ -37,6 +38,7 @@ final class EventTap {
         self.location = location
         self.mask = mask
         self.handler = handler
+        super.init()
     }
 
     static func mask(_ types: [CGEventType]) -> CGEventMask {
@@ -44,7 +46,7 @@ final class EventTap {
     }
 
     deinit {
-        permissionTimer?.invalidate()
+        stopPermissionPolling()
         remove()
     }
 
@@ -109,17 +111,42 @@ final class EventTap {
         return handler(type, event, proxy) == .swallow ? nil : Unmanaged.passUnretained(event)
     }
 
+    /// Fast while waiting for the user to grant access. Once the tap runs, the system's Accessibility change
+    /// notification reports a revocation, and the slow poll only backs up that undocumented notification.
     private func startPermissionPolling() {
-        guard permissionTimer == nil else { return }
-        let timer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] _ in
+        if permissionTimer == nil {
+            // AppKit holds distributed notifications while the app is inactive, which for a menu bar app is nearly always.
+            DistributedNotificationCenter.default().addObserver(
+                self,
+                selector: #selector(accessibilityChanged),
+                name: Self.accessibilityChangedNotification,
+                object: nil,
+                suspensionBehavior: .deliverImmediately
+            )
+        }
+        let interval: TimeInterval = tap == nil ? 2 : 30
+        guard permissionTimer?.timeInterval != interval else { return }
+        permissionTimer?.invalidate()
+        let timer = Timer.scheduledTimer(withTimeInterval: interval, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.update() }
         }
-        timer.tolerance = 1
+        timer.tolerance = interval / 2
         permissionTimer = timer
+    }
+
+    @objc private func accessibilityChanged() {
+        // The trust value updates shortly after the notification; a second check covers a slow update, which
+        // would otherwise wait for the slow poll.
+        for delay in [0.5, 2.5] {
+            DispatchQueue.main.asyncAfter(deadline: .now() + delay) { [weak self] in
+                self?.update()
+            }
+        }
     }
 
     private func stopPermissionPolling() {
         permissionTimer?.invalidate()
         permissionTimer = nil
+        DistributedNotificationCenter.default().removeObserver(self, name: Self.accessibilityChangedNotification, object: nil)
     }
 }

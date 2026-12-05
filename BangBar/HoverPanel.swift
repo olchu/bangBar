@@ -17,6 +17,8 @@ class HoverPanel: NSPanel {
 
     var isHiding = false
     var onHoverEvent: ((NSEvent) -> Void)?
+    /// The panel can now close on hover exit without the pointer having moved, as when the terminal shrinks away.
+    var onAwaitsHoverExit: (() -> Void)?
     var onOpenSettings: (() -> Void)?
     private let state = PanelState()
     private let nowPlaying = NowPlayingService()
@@ -373,6 +375,7 @@ class HoverPanel: NSPanel {
             withAnimation(.easeOut(duration: 0.16)) {
                 self.state.surface = .widgets
             }
+            self.onAwaitsHoverExit?()
             guard self.isVisible, !self.isHiding, self.state.isExpanded,
                   let screen = self.screen ?? NSScreen.main else { return }
             self.animateFrame(to: self.expandedFrame(on: screen, page: self.state.currentPage), duration: 0.24)
@@ -659,6 +662,11 @@ class HoverPanel: NSPanel {
     /// and never while the terminal is shown.
     var dismissesOnHoverExit: Bool {
         !isAnimatingFrame && Date().timeIntervalSince(openedAt) > 0.5 && state.surface != .terminal
+    }
+
+    /// Whether a stationary pointer can still change the panel: it is closing, or open and able to close on hover exit.
+    var awaitsHoverExit: Bool {
+        isVisible && (isHiding || (!isCompactMode && state.surface != .terminal))
     }
 
     func slideOut() {

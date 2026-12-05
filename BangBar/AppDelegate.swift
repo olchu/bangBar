@@ -9,6 +9,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private var globalMouseMonitor: Any?
     private var localMouseMonitor: Any?
     private var hoverPollTimer: Timer?
+    private var hoverPollDeadline: TimeInterval = 0
     private var nextHoverOpenAttempt: TimeInterval = 0
     private var workspaceObservers: [NSObjectProtocol] = []
     private var applicationObservers: [NSObjectProtocol] = []
@@ -106,6 +107,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         hoverPanel?.onHoverEvent = { [weak self] event in
             self?.handleMouseMove(event)
         }
+        hoverPanel?.onAwaitsHoverExit = { [weak self] in
+            self?.pollHoverForAWhile()
+        }
         hoverPanel?.onOpenSettings = { [weak self] in
             self?.openSettings()
         }
@@ -115,22 +119,39 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func startMouseTracking() {
         stopMouseTracking()
-        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .mouseEntered]) { [weak self] event in
+        // Mouse-up catches a drag released over the notch, since drags send no mouse-moved events.
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .mouseEntered, .leftMouseUp]) { [weak self] event in
             self?.handleMouseMove(event)
         }
         localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self] event in
             self?.handleMouseMove(event)
             return event
         }
-        // Reevaluate a stationary pointer after an animation or a busy main run loop.
+        logger.info("Mouse tracking started")
+        pollHoverForAWhile()
+    }
+
+    /// Reevaluates a stationary pointer, whose last move an animation or a busy main run loop may have missed.
+    /// Only needed for a moment after a move and while the open panel waits for the pointer to leave, so an idle
+    /// pointer does not wake the app twice a second.
+    private func pollHoverForAWhile() {
+        hoverPollDeadline = ProcessInfo.processInfo.systemUptime + 2
+        guard hoverPollTimer == nil else { return }
         let timer = Timer(timeInterval: 0.5, repeats: true) { [weak self] _ in
-            guard NSEvent.pressedMouseButtons == 0 else { return }
-            self?.evaluateHover()
+            self?.pollHover()
         }
         timer.tolerance = 0.15
         RunLoop.main.add(timer, forMode: .common)
         hoverPollTimer = timer
-        logger.info("Mouse tracking started")
+    }
+
+    private func pollHover() {
+        if NSEvent.pressedMouseButtons == 0 {
+            evaluateHover()
+        }
+        guard hoverPanel?.awaitsHoverExit != true, ProcessInfo.processInfo.systemUptime >= hoverPollDeadline else { return }
+        hoverPollTimer?.invalidate()
+        hoverPollTimer = nil
     }
 
     private func stopMouseTracking() {
@@ -186,6 +207,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func handleMouseMove(_ event: NSEvent) {
         evaluateHover()
+        pollHoverForAWhile()
     }
 
     private func evaluateHover() {
@@ -271,6 +293,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         logger.info("Opening panel from status menu")
         healthMonitor.checkpoint("panel-open-menu")
         hoverPanel?.slideIn(on: screenContainingMouse())
+        pollHoverForAWhile()
     }
 
     private func screenContainingMouse() -> NSScreen? {
