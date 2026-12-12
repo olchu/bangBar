@@ -455,6 +455,7 @@ When the playing app is a scriptable browser, Now Playing shows the playing page
 18. ✅ Now Playing shows audio from browsers and media players — see "Audio From Other Apps".
 19. 🚧 File Shelf with AirDrop — in progress (December 2026). See "FileShelf" below.
 20. ⬜ The rest of the competitive roadmap — see "Competitive Roadmap (December 2026)" below.
+21. ⬜ Panel themes — see "Panel Themes" below.
 
 ### FileShelf
 
@@ -1540,8 +1541,7 @@ From a comparison with NotchNook, Alcove, Boring Notch, DynamicLake, Atoll, MewN
 
 ### Liquid Glass style
 
-- An optional panel material in Settings › Appearance: today's pure black, or Liquid Glass (`glassEffect`, available on the macOS 26.4 minimum). NotchNook Pro, DynamicLake and MacNotch offer it.
-- Black stays the default; it is what makes the panel read as part of the notch.
+- Part of "Panel Themes" below (the Liquid Glass material).
 
 ### Shortcuts (App Intents)
 
@@ -1565,6 +1565,49 @@ From a comparison with NotchNook, Alcove, Boring Notch, DynamicLake, Atoll, MewN
 - **Brightness and keyboard-backlight HUD**: setting the built-in display's brightness needs private frameworks (DisplayServices / CoreDisplay).
 - **Mirroring notifications** (Messages and others): no public API reads other apps' notifications.
 - **Lock-screen widgets and a Face Unlock animation**: drawing over the lock screen needs private window levels.
+
+## Panel Themes
+
+**Status:** ⬜ Planned (December 2026), not started. Ideas collected; phase 1 is the proposed start.
+
+**The constraint behind every theme:** the hardware notch is always black. A panel around it in any other color or material makes the notch read as a hole in the panel. That is why NotchNook and Alcove default to black, and why glass themes elsewhere (NotchNook Pro, DynamicLake) keep the strip at the notch black and blend into the material below it. Every non-black theme here does the same: the top strip (`PanelState.topSafeInset`) stays black and the material starts under it with a short gradient.
+
+**Today:** one look, pure sRGB black (`PanelContentView.panelBlack`, `Color.black` in `NotchNotice` and `PanelTopBar`) and one accent color read directly through `@AppStorage(accentColorHex)` in 23 files.
+
+**Foundation: `PanelTheme`.** One value type that every widget, notice and the top bar read through the SwiftUI environment instead of `@AppStorage` and hard-coded black: background material, top-strip treatment, accent (fixed or adaptive), edge, corner radii, type style, density. Settings store the chosen preset plus overrides. The notch notices (`NotchNoticeCenter`) and the compact strip use the same theme so nothing at the notch looks different from the panel.
+
+**Directions:**
+
+1. **Background material.**
+   - Black: today's look, stays the default.
+   - Liquid Glass: `glassEffect` (available on the macOS 26.4 minimum) under a black notch strip.
+   - Graphite: a dark grey with a faint grain, softer than pure black.
+   - Frosted: classic `NSVisualEffectView` blur, without Liquid Glass.
+2. **Accent from the artwork.** An accent mode that follows the playing track: the dominant color of the artwork tints the playback bars, progress, page dots and indicators. The artwork is already downsampled on load, so finding its color is cheap. Falls back to the fixed accent when nothing plays or the color is too dark or grey to read. The most visible feature of Alcove and NotchNook.
+3. **Edge and glow.**
+   - A thin glowing outline in the accent color.
+   - A soft drop shadow under the panel.
+   - A breathing outline while music plays, on Core Animation like the existing status dot pulse, so it costs no per-frame CPU.
+4. **Shape.**
+   - Notch with ears: today's `NotchPanelShape`.
+   - Island: a capsule detached from the top edge, like the Dynamic Island. The same mode serves the OLED MacBook Pro with Apple's island and Macs without a notch (see "Dynamic Island on the OLED MacBook Pro").
+   - A corner radius setting.
+5. **Presets**, each with a preview thumbnail in Settings › Appearance:
+   - Midnight: black + red, today's look.
+   - Ocean: glass + teal.
+   - Neon: black + glow + violet.
+   - Monochrome: no accent, shades of grey only.
+   - Artwork: black + accent from the artwork.
+6. **Details.**
+   - Type: monospaced (today's labels) or rounded.
+   - Density: compact or roomy.
+   - Panel opacity in percent (NotchNook has it).
+
+**Phase 1 (proposed):** `PanelTheme` in the environment; materials Black / Liquid Glass / Graphite; the artwork accent mode; the glowing outline; four or five presets with thumbnails in Settings › Appearance. No private API, no third-party code.
+
+**Phase 2:** the Island shape, together with Dynamic Island support once a machine with it is available to measure.
+
+**Not included:** light themes. A light panel under a black notch fails the constraint above, and the notch notices and widgets are designed for a dark surface.
 
 ## Potential Widget Backlog
 
