@@ -46,15 +46,23 @@ final class DayPlanService: ObservableObject {
     private static let storageVersion = 2
 
     private let storageURL: URL
-    private let calendar = Calendar.autoupdatingCurrent
+    private let calendar: Calendar
+    private let now: () -> Date
     private var cancellables: Set<AnyCancellable> = []
     private var externalStorageCancellable: AnyCancellable?
     private var externalStorageMonitoringClients = 0
     private var lastKnownStorageModificationDate: Date?
+    private var lastBackedUpModificationDate: Date?
 
-    init() {
-        self.storageURL = Self.resolveStorageURL()
-        currentDay = DayIdentifier.string(for: Date(), calendar: calendar)
+    init(
+        storageURL: URL = DayPlanService.resolveStorageURL(),
+        calendar: Calendar = .autoupdatingCurrent,
+        now: @escaping () -> Date = Date.init
+    ) {
+        self.storageURL = storageURL
+        self.calendar = calendar
+        self.now = now
+        currentDay = DayIdentifier.string(for: now(), calendar: calendar)
         reload()
         observeCalendarChanges()
     }
@@ -63,72 +71,81 @@ final class DayPlanService: ObservableObject {
         items.filter { $0.date == currentDay }
     }
 
-    func refreshDay(now: Date = Date()) {
-        let newDay = DayIdentifier.string(for: now, calendar: calendar)
+    func refreshDay() {
+        let newDay = DayIdentifier.string(for: now(), calendar: calendar)
         guard currentDay != newDay else { return }
         currentDay = newDay
-        rolloverIncompletePlans(to: newDay)
+        mutate { rolloverIncompletePlans(to: newDay) }
     }
 
     func togglePlanCompletion(_ plan: DayPlanItem) {
-        guard let index = items.firstIndex(where: { $0.id == plan.id }) else { return }
-        items[index].isCompleted.toggle()
-        persist()
+        mutate {
+            guard let index = items.firstIndex(where: { $0.id == plan.id }) else { return false }
+            items[index].isCompleted.toggle()
+            return true
+        }
     }
 
-    private func rolloverIncompletePlans(to day: String) {
+    /// Every change first picks up what another Mac or app copy saved, so saving here never overwrites it.
+    private func mutate(_ change: () -> Bool) {
+        syncFromStorageIfChanged()
+        if change() {
+            persist()
+        }
+    }
+
+    private func rolloverIncompletePlans(to day: String) -> Bool {
         var didChange = false
         for index in items.indices where !items[index].isCompleted && items[index].date < day {
             items[index].date = day
             didChange = true
         }
-        guard didChange else { return }
-        persist()
+        return didChange
     }
 
+    /// A file that is missing or unreadable never clears the plans in memory: iCloud can evict the file
+    /// or hand it over mid-sync, and wiping the list there made the next save erase every plan for good.
     func reload() {
-        guard let data = try? Data(contentsOf: storageURL) else {
-            items = []
-            groups = []
+        guard let modificationDate = storageModificationDate() else {
             lastKnownStorageModificationDate = nil
             return
         }
 
-        if let stored = try? JSONDecoder().decode(StoredData.self, from: data),
-           stored.version == Self.storageVersion {
-            groups = stored.groups ?? []
-            items = stored.items.map { item in
-                var migratedItem = item
-                migratedItem.groupID = validGroupID(item.groupID, in: groups)
-                return migratedItem
+        // A failed read leaves the last known date alone, so the next sync or save reads the file again.
+        guard let data = readStorage(), let stored = Self.decodeStoredData(data) else {
+            if lastBackedUpModificationDate != modificationDate {
+                backUpUnreadableFile(modifiedAt: modificationDate)
             }
-            rolloverIncompletePlans(to: currentDay)
-            lastKnownStorageModificationDate = storageModificationDate()
             return
         }
+        lastKnownStorageModificationDate = modificationDate
 
-        if let legacy = try? JSONDecoder().decode(LegacyStoredData.self, from: data),
-           legacy.version == 1 {
-            groups = []
-            items = legacy.items.map {
-                DayPlanItem(
-                    id: $0.id,
-                    title: $0.title,
-                    date: $0.date,
-                    isCompleted: $0.isCompleted,
-                    groupID: nil
-                )
-            }
+        groups = stored.groups ?? []
+        items = stored.items.map { item in
+            var migratedItem = item
+            migratedItem.groupID = validGroupID(item.groupID, in: groups)
+            return migratedItem
+        }
+        let didRollOver = rolloverIncompletePlans(to: currentDay)
+        if didRollOver || stored.version != Self.storageVersion {
             persist()
-            rolloverIncompletePlans(to: currentDay)
-            lastKnownStorageModificationDate = storageModificationDate()
-            return
         }
+    }
 
-        preserveUnreadableFile()
-        items = []
-        groups = []
-        lastKnownStorageModificationDate = nil
+    private static func decodeStoredData(_ data: Data) -> StoredData? {
+        let decoder = JSONDecoder()
+        if let stored = try? decoder.decode(StoredData.self, from: data),
+           stored.version == storageVersion {
+            return stored
+        }
+        guard let legacy = try? decoder.decode(LegacyStoredData.self, from: data),
+              legacy.version == 1 else {
+            return nil
+        }
+        let items = legacy.items.map {
+            DayPlanItem(id: $0.id, title: $0.title, date: $0.date, isCompleted: $0.isCompleted, groupID: nil)
+        }
+        return StoredData(version: 1, items: items, groups: [])
     }
 
     func syncFromStorageIfChanged() {
@@ -162,28 +179,32 @@ final class DayPlanService: ObservableObject {
         let normalizedTitle = Self.normalizedTitle(title)
         guard !normalizedTitle.isEmpty else { return nil }
 
-        let plan = DayPlanItem(
-            id: UUID(),
-            title: normalizedTitle,
-            date: DayIdentifier.string(for: date, calendar: calendar),
-            groupID: validGroupID(groupID)
-        )
-        items.append(plan)
-        persist()
+        var plan: DayPlanItem?
+        mutate {
+            let newPlan = DayPlanItem(
+                id: UUID(),
+                title: normalizedTitle,
+                date: DayIdentifier.string(for: date, calendar: calendar),
+                groupID: validGroupID(groupID)
+            )
+            items.append(newPlan)
+            plan = newPlan
+            return true
+        }
         return plan
     }
 
     func updatePlan(_ plan: DayPlanItem, title: String, date: Date, groupID: UUID? = nil) {
         let normalizedTitle = Self.normalizedTitle(title)
-        guard !normalizedTitle.isEmpty,
-              let index = items.firstIndex(where: { $0.id == plan.id }) else {
-            return
-        }
+        guard !normalizedTitle.isEmpty else { return }
 
-        items[index].title = normalizedTitle
-        items[index].date = DayIdentifier.string(for: date, calendar: calendar)
-        items[index].groupID = validGroupID(groupID)
-        persist()
+        mutate {
+            guard let index = items.firstIndex(where: { $0.id == plan.id }) else { return false }
+            items[index].title = normalizedTitle
+            items[index].date = DayIdentifier.string(for: date, calendar: calendar)
+            items[index].groupID = validGroupID(groupID)
+            return true
+        }
     }
 
     func group(for plan: DayPlanItem) -> DayPlanGroup? {
@@ -194,44 +215,50 @@ final class DayPlanService: ObservableObject {
     @discardableResult
     func addGroup(name: String, colorHex: String) -> DayPlanGroup? {
         let normalizedName = Self.normalizedGroupName(name)
-        guard groups.count < Self.maximumGroupCount,
-              !normalizedName.isEmpty else {
-            return nil
-        }
+        guard !normalizedName.isEmpty else { return nil }
 
-        let group = DayPlanGroup(
-            id: UUID(),
-            name: normalizedName,
-            colorHex: Self.normalizedColorHex(colorHex)
-        )
-        groups.append(group)
-        persist()
+        var group: DayPlanGroup?
+        mutate {
+            guard groups.count < Self.maximumGroupCount else { return false }
+            let newGroup = DayPlanGroup(
+                id: UUID(),
+                name: normalizedName,
+                colorHex: Self.normalizedColorHex(colorHex)
+            )
+            groups.append(newGroup)
+            group = newGroup
+            return true
+        }
         return group
     }
 
     func updateGroup(_ group: DayPlanGroup, name: String, colorHex: String) {
         let normalizedName = Self.normalizedGroupName(name)
-        guard !normalizedName.isEmpty,
-              let index = groups.firstIndex(where: { $0.id == group.id }) else {
-            return
-        }
+        guard !normalizedName.isEmpty else { return }
 
-        groups[index].name = normalizedName
-        groups[index].colorHex = Self.normalizedColorHex(colorHex)
-        persist()
+        mutate {
+            guard let index = groups.firstIndex(where: { $0.id == group.id }) else { return false }
+            groups[index].name = normalizedName
+            groups[index].colorHex = Self.normalizedColorHex(colorHex)
+            return true
+        }
     }
 
     func deleteGroup(_ group: DayPlanGroup) {
-        groups.removeAll { $0.id == group.id }
-        for index in items.indices where items[index].groupID == group.id {
-            items[index].groupID = nil
+        mutate {
+            groups.removeAll { $0.id == group.id }
+            for index in items.indices where items[index].groupID == group.id {
+                items[index].groupID = nil
+            }
+            return true
         }
-        persist()
     }
 
     func deletePlan(_ plan: DayPlanItem) {
-        items.removeAll { $0.id == plan.id }
-        persist()
+        mutate {
+            items.removeAll { $0.id == plan.id }
+            return true
+        }
     }
 
     func movePlans(_ orderedPlans: [DayPlanItem], from source: IndexSet, to destination: Int) {
@@ -239,16 +266,19 @@ final class DayPlanService: ObservableObject {
         reorderedPlans.move(fromOffsets: source, toOffset: destination)
         let reorderedIDs = reorderedPlans.map(\.id)
         let affectedIDs = Set(orderedPlans.map(\.id))
-        let movedItems = reorderedIDs.compactMap { id in
-            items.first { $0.id == id }
-        }
-        guard movedItems.count == reorderedPlans.count else { return }
 
-        var movedIterator = movedItems.makeIterator()
-        items = items.map { item in
-            affectedIDs.contains(item.id) ? (movedIterator.next() ?? item) : item
+        mutate {
+            let movedItems = reorderedIDs.compactMap { id in
+                items.first { $0.id == id }
+            }
+            guard movedItems.count == reorderedPlans.count else { return false }
+
+            var movedIterator = movedItems.makeIterator()
+            items = items.map { item in
+                affectedIDs.contains(item.id) ? (movedIterator.next() ?? item) : item
+            }
+            return true
         }
-        persist()
     }
 
     static func normalizedTitle(_ title: String) -> String {
@@ -280,8 +310,19 @@ final class DayPlanService: ObservableObject {
             at: storageURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
-        try? data.write(to: storageURL, options: .atomic)
+        NSFileCoordinator().coordinate(writingItemAt: storageURL, options: .forReplacing, error: nil) { url in
+            try? data.write(to: url, options: .atomic)
+        }
         lastKnownStorageModificationDate = storageModificationDate()
+    }
+
+    /// Coordinated so iCloud finishes downloading or replacing the file before it is read.
+    private func readStorage() -> Data? {
+        var data: Data?
+        NSFileCoordinator().coordinate(readingItemAt: storageURL, options: [], error: nil) { url in
+            data = try? Data(contentsOf: url)
+        }
+        return data
     }
 
     private func storageModificationDate() -> Date? {
@@ -289,15 +330,14 @@ final class DayPlanService: ObservableObject {
             .attributesOfItem(atPath: storageURL.path)[.modificationDate] as? Date
     }
 
-    private func preserveUnreadableFile() {
-        let fm = FileManager.default
-        guard fm.fileExists(atPath: storageURL.path) else { return }
+    private func backUpUnreadableFile(modifiedAt modificationDate: Date) {
+        lastBackedUpModificationDate = modificationDate
         let salvageURL = storageURL.deletingPathExtension()
-            .appendingPathExtension("corrupt-\(Int(Date().timeIntervalSince1970)).json")
-        try? fm.moveItem(at: storageURL, to: salvageURL)
+            .appendingPathExtension("corrupt-\(Int(now().timeIntervalSince1970)).json")
+        try? FileManager.default.copyItem(at: storageURL, to: salvageURL)
     }
 
-    private static func resolveStorageURL() -> URL {
+    nonisolated static func resolveStorageURL() -> URL {
         let fm = FileManager.default
         let iCloudDriveRoot = fm.homeDirectoryForCurrentUser
             .appendingPathComponent("Library/Mobile Documents/com~apple~CloudDocs", isDirectory: true)

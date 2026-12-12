@@ -1,3 +1,4 @@
+import AppKit
 import Combine
 import Foundation
 
@@ -19,11 +20,13 @@ enum DayIdentifier {
         return calendar.date(from: DateComponents(year: parts[0], month: parts[1], day: parts[2]))
     }
 
-    /// Fires on the main run loop whenever "today" may have changed: midnight, a time zone or a clock change.
+    /// Fires on the main run loop whenever "today" may have changed: midnight, a time zone or a clock change,
+    /// or waking from sleep, since a midnight slept through is not reliably reported.
     static var changes: AnyPublisher<Void, Never> {
         let center = NotificationCenter.default
         let names: [Notification.Name] = [.NSCalendarDayChanged, .NSSystemTimeZoneDidChange, .NSSystemClockDidChange]
-        return Publishers.MergeMany(names.map { center.publisher(for: $0) })
+        let wake = NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didWakeNotification)
+        return Publishers.MergeMany(names.map { center.publisher(for: $0) } + [wake])
             .map { _ in () }
             .receive(on: RunLoop.main)
             .eraseToAnyPublisher()

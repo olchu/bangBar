@@ -25,7 +25,6 @@ final class DayPlansWindowController: NSWindowController {
         window.titlebarAppearsTransparent = true
         window.titlebarSeparatorStyle = .none
         window.backgroundColor = .black
-        window.contentView = NSHostingView(rootView: DayPlansWindowView(service: service))
         super.init(window: window)
     }
 
@@ -41,7 +40,11 @@ final class DayPlansWindowController: NSWindowController {
             isMonitoringExternalChanges = true
             service.beginExternalStorageMonitoring()
         }
-        window?.center()
+        // A fresh view per opening starts on today, even when the window was last open on an earlier day.
+        if let window, !window.isVisible, !window.isMiniaturized {
+            window.contentView = NSHostingView(rootView: DayPlansWindowView(service: service))
+            window.center()
+        }
         NSApp.activate(ignoringOtherApps: true)
         showWindow(nil)
         window?.makeKeyAndOrderFront(nil)
@@ -86,6 +89,11 @@ final class DayPlansWindowController: NSWindowController {
     }
 }
 
+/// Held by reference: the row moves on every scroll frame, and storing it as plain state re-rendered the whole window.
+private final class AddTaskRowFrame {
+    var value = CGRect.zero
+}
+
 private struct AddTaskRowFrameKey: PreferenceKey {
     static let defaultValue = CGRect.zero
 
@@ -101,12 +109,12 @@ private struct DayPlansWindowView: View {
     @State private var newTaskTitle = ""
     @State private var newTaskGroupID: UUID?
     @State private var selectedGroupFilterID: UUID?
-    @State private var selectedFilter = DayPlansTaskFilter.today
+    @State private var selectedFilter = DayPlansTaskFilter.day
     @State private var selectedDate = Date()
     @State private var displayedMonth = Date()
     @State private var draggedTaskID: UUID?
     @State private var isAddTaskRowVisible = false
-    @State private var addTaskRowFrame = CGRect.zero
+    @State private var addTaskRowFrame = AddTaskRowFrame()
     @FocusState private var isNewTaskFocused: Bool
 
     private var accentColor: Color { Color(hex: accentColorHex) }
@@ -120,7 +128,7 @@ private struct DayPlansWindowView: View {
     }
     private var displayedItems: [DayPlanItem] {
         let baseItems: [DayPlanItem] = switch selectedFilter {
-        case .today:
+        case .day:
             selectedDayItems
         case .all:
             service.items
@@ -140,6 +148,8 @@ private struct DayPlansWindowView: View {
 
         return Self.dayTitleFormatter.string(from: selectedDate)
     }
+
+    private static let addTaskRowID = "addTaskRow"
 
     private static let dayTitleFormatter: DateFormatter = {
         let formatter = DateFormatter()
@@ -162,12 +172,6 @@ private struct DayPlansWindowView: View {
         .background(SettingsTheme.background)
         .containerBackground(SettingsTheme.background, for: .window)
         .ignoresSafeArea(.container, edges: .top)
-        .onAppear {
-            service.refreshDay()
-            service.reload()
-            selectedDate = Date()
-            displayedMonth = Date()
-        }
     }
 
     private var sidebar: some View {
@@ -191,9 +195,9 @@ private struct DayPlansWindowView: View {
                     icon: "sun.max",
                     title: "Today",
                     count: todaysItems.count,
-                    filter: .today
+                    isSelected: selectedFilter == .day && calendar.isDateInToday(selectedDate)
                 ) {
-                    selectedFilter = .today
+                    selectedFilter = .day
                     selectedDate = Date()
                     displayedMonth = Date()
                 }
@@ -201,7 +205,7 @@ private struct DayPlansWindowView: View {
                     icon: "list.bullet",
                     title: "All Tasks",
                     count: service.items.count,
-                    filter: .all
+                    isSelected: selectedFilter == .all
                 ) {
                     selectedFilter = .all
                 }
@@ -209,7 +213,7 @@ private struct DayPlansWindowView: View {
                     icon: "checkmark.circle",
                     title: "Completed",
                     count: service.items.filter(\.isCompleted).count,
-                    filter: .completed
+                    isSelected: selectedFilter == .completed
                 ) {
                     selectedFilter = .completed
                 }
@@ -269,21 +273,32 @@ private struct DayPlansWindowView: View {
                 .buttonStyle(.plain)
             }
 
-            VStack(spacing: 28) {
-                taskSection(title: "ACTIVE", tasks: activeItems, isCompletedSection: false)
-                taskSection(title: "COMPLETED", tasks: completedItems, isCompletedSection: true)
+            ScrollViewReader { proxy in
+                ScrollView(.vertical) {
+                    VStack(spacing: 28) {
+                        taskSection(title: "ACTIVE", tasks: activeItems, isCompletedSection: false)
+                        taskSection(title: "COMPLETED", tasks: completedItems, isCompletedSection: true)
+                    }
+                    .padding(.bottom, 24)
+                }
+                .onChange(of: isAddTaskRowVisible) { _, isVisible in
+                    guard isVisible else { return }
+                    withAnimation(.easeInOut(duration: 0.2)) {
+                        proxy.scrollTo(Self.addTaskRowID, anchor: .center)
+                    }
+                }
             }
             .frame(maxHeight: .infinity, alignment: .top)
             .contentShape(Rectangle())
             .coordinateSpace(name: "dayPlansTaskArea")
             .onPreferenceChange(AddTaskRowFrameKey.self) { frame in
-                addTaskRowFrame = frame
+                addTaskRowFrame.value = frame
             }
             .simultaneousGesture(
                 SpatialTapGesture().onEnded { value in
                     guard isAddTaskRowVisible,
                           !canAddTask,
-                          !addTaskRowFrame.contains(value.location) else { return }
+                          !addTaskRowFrame.value.contains(value.location) else { return }
                     isAddTaskRowVisible = false
                     isNewTaskFocused = false
                 }
@@ -291,7 +306,6 @@ private struct DayPlansWindowView: View {
 
         }
         .padding(.horizontal, 34)
-        .padding(.bottom, 24)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
@@ -327,7 +341,7 @@ private struct DayPlansWindowView: View {
             .foregroundStyle(SettingsTheme.primaryText.opacity(0.78))
 
             LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 8), count: 7), spacing: 12) {
-                ForEach(["MO", "TU", "WE", "TH", "FR", "SA", "SU"], id: \.self) { weekday in
+                ForEach(Array(weekdaySymbols.enumerated()), id: \.offset) { _, weekday in
                     Text(weekday)
                         .font(.system(size: 10, weight: .bold, design: .monospaced))
                         .foregroundStyle(SettingsTheme.secondaryText)
@@ -336,12 +350,20 @@ private struct DayPlansWindowView: View {
                 ForEach(days, id: \.id) { day in
                     Button {
                         selectedDate = day.date
-                        selectedFilter = .today
+                        selectedFilter = .day
                     } label: {
                         Text(day.label)
                             .font(.system(size: 13, weight: .semibold, design: .monospaced))
                             .foregroundStyle(day.isCurrentMonth ? SettingsTheme.primaryText : SettingsTheme.secondaryText)
                             .frame(width: 26, height: 26)
+                            .overlay(alignment: .bottom) {
+                                if day.hasActiveTasks && !day.isSelected {
+                                    Circle()
+                                        .fill(accentColor)
+                                        .frame(width: 4, height: 4)
+                                        .offset(y: 5)
+                                }
+                            }
                             .background {
                                 if day.isSelected {
                                     Circle()
@@ -363,12 +385,10 @@ private struct DayPlansWindowView: View {
         icon: String,
         title: String,
         count: Int,
-        filter: DayPlansTaskFilter,
+        isSelected: Bool,
         action: @escaping () -> Void
     ) -> some View {
-        let isSelected = selectedFilter == filter
-
-        return Button(action: action) {
+        Button(action: action) {
             HStack(spacing: 14) {
                 Image(systemName: icon)
                     .font(.system(size: 16, weight: .semibold))
@@ -424,6 +444,7 @@ private struct DayPlansWindowView: View {
 
                 if !isCompletedSection, selectedFilter != .completed, isAddTaskRowVisible {
                     addTaskRow
+                        .id(Self.addTaskRowID)
                 }
             }
             .background(
@@ -647,6 +668,15 @@ private struct DayPlansWindowView: View {
         .frame(height: 42)
     }
 
+    private var weekdaySymbols: [String] {
+        let shortSymbols = calendar.shortStandaloneWeekdaySymbols.map { $0.uppercased() }
+        let twoLetterSymbols = shortSymbols.map { String($0.prefix(2)) }
+        // Two letters collide in some languages (Portuguese "SEgunda"/"SExta"), so those keep the full short names.
+        let symbols = Set(twoLetterSymbols).count == twoLetterSymbols.count ? twoLetterSymbols : shortSymbols
+        let first = calendar.firstWeekday - 1
+        return Array(symbols[first...] + symbols[..<first])
+    }
+
     private var monthTitle: String {
         Self.monthTitleFormatter.string(from: displayedMonth)
     }
@@ -698,18 +728,21 @@ private struct DayPlansWindowView: View {
             return []
         }
 
+        let daysWithActiveTasks = Set(service.items.lazy.filter { !$0.isCompleted }.map(\.date))
         var days: [CalendarDay] = []
         var date = firstWeek.start
         while date < lastWeek.end {
             let components = calendar.dateComponents([.day], from: date)
+            let dayID = DayIdentifier.string(for: date, calendar: calendar)
             days.append(
                 CalendarDay(
-                    id: DayIdentifier.string(for: date, calendar: calendar),
+                    id: dayID,
                     date: date,
                     label: "\(components.day ?? 0)",
                     isCurrentMonth: calendar.isDate(date, equalTo: displayedMonth, toGranularity: .month),
                     isToday: calendar.isDateInToday(date),
-                    isSelected: calendar.isDate(date, inSameDayAs: selectedDate)
+                    isSelected: calendar.isDate(date, inSameDayAs: selectedDate),
+                    hasActiveTasks: daysWithActiveTasks.contains(dayID)
                 )
             )
             guard let nextDay = calendar.date(byAdding: .day, value: 1, to: date) else { break }
@@ -993,20 +1026,10 @@ private struct DayPlansTaskDropDelegate: DropDelegate {
     }
 }
 
-private enum DayPlansTaskFilter: String, CaseIterable, Identifiable {
-    case today
+private enum DayPlansTaskFilter {
+    case day
     case all
     case completed
-
-    var id: Self { self }
-
-    var title: String {
-        switch self {
-        case .today: "Today"
-        case .all: "All"
-        case .completed: "Completed"
-        }
-    }
 }
 
 private struct CalendarDay {
@@ -1016,4 +1039,5 @@ private struct CalendarDay {
     let isCurrentMonth: Bool
     let isToday: Bool
     let isSelected: Bool
+    let hasActiveTasks: Bool
 }
