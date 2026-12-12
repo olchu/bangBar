@@ -659,27 +659,12 @@ final class ClipboardHistoryService: ObservableObject {
         case .pngData(let data):
             return data
         case .encodedData(let data):
-            return pngData(from: data)
+            return PNGEncoding.pngData(from: data)
         case .file(let url):
             guard let data = try? Data(contentsOf: url, options: .mappedIfSafe) else { return nil }
             if url.pathExtension.lowercased() == "png" { return data }
-            return pngData(from: data)
+            return PNGEncoding.pngData(from: data)
         }
-    }
-
-    private nonisolated static func pngData(from encodedData: Data) -> Data? {
-        guard let source = CGImageSourceCreateWithData(encodedData as CFData, nil),
-              let output = CFDataCreateMutable(nil, 0),
-              let destination = CGImageDestinationCreateWithData(
-                output,
-                UTType.png.identifier as CFString,
-                1,
-                nil
-              ) else { return nil }
-
-        CGImageDestinationAddImageFromSource(destination, source, 0, nil)
-        guard CGImageDestinationFinalize(destination) else { return nil }
-        return output as Data
     }
 
     private func insertText(_ text: String, data: Data, contentHash: String) {

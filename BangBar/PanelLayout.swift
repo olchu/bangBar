@@ -209,10 +209,11 @@ enum PanelLayout {
     }
 }
 
-/// Panel-level surfaces, stacked vertically: Terminal ↑ Widgets ↓ Clipboard.
+/// Panel-level surfaces. Swipes stack Terminal ↑ Widgets ↓ Clipboard; the file shelf opens by its button or a file drag.
 enum PanelSurface {
     case widgets
     case clipboard
+    case fileShelf
     case terminal
 }
 
@@ -237,6 +238,8 @@ final class PanelState: ObservableObject {
     /// The scale of the hidden panel: the notch's width, so a collapse ends inside the notch.
     @Published var collapsedScale = PanelLayout.hiddenPanelScale
     @Published var clipboardFilter: ClipboardHistoryFilter = .all
+    /// A file drag from another app is over the panel; the file shelf shows its drop targets.
+    @Published var isFileDropActive = false
     @Published var topSafeInset = PanelLayout.topBarHeight
     @Published var currentPage = 0
 }

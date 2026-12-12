@@ -1,7 +1,6 @@
 import SwiftUI
 
 private let clipboardPinColor = Color(hex: "#FF9F0A")
-private let clipboardCardHeight = PanelLayout.nowPlayingWidgetHeight - 4
 
 enum ClipboardHistoryFilter: String, CaseIterable, Identifiable {
     case all = "All"
@@ -65,7 +64,7 @@ struct ClipboardHistoryView: View {
     }
 
     private var filteredItems: [ClipboardHistoryItem] {
-        let items = switch filter {
+        let items: [ClipboardHistoryItem] = switch filter {
         case .all:
             service.items.filter { $0.groupID == nil }
         case .text:
@@ -736,15 +735,6 @@ private struct ClipboardHistoryCard: View {
                 .clipped()
                 .overlay(Color.black.opacity(0.12))
         }
-    }
-}
-
-private struct ClipboardCardButtonStyle: ButtonStyle {
-    func makeBody(configuration: Configuration) -> some View {
-        configuration.label
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
-            .opacity(configuration.isPressed ? 0.72 : 1)
-            .animation(.easeOut(duration: 0.1), value: configuration.isPressed)
     }
 }
 

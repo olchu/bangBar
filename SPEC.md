@@ -453,16 +453,37 @@ When the playing app is a scriptable browser, Now Playing shows the playing page
 16. ✅ Keyboard Layout Switcher, Phase 2 (automatic conversion).
 17. ⬜ Work through the Refactoring Backlog (P1 items first) — see "Refactoring Backlog" below.
 18. ✅ Now Playing shows audio from browsers and media players — see "Audio From Other Apps".
-19. ⬜ File Shelf — later, together with Mirror photo capture and `NotionWidget`. See "FileShelf" below.
+19. 🚧 File Shelf with AirDrop — in progress (December 2026). See "FileShelf" below.
+20. ⬜ The rest of the competitive roadmap — see "Competitive Roadmap (December 2026)" below.
 
 ### FileShelf
 
-**Status:** ⬜ Planned for later, after the current improvements; not started.
+**Status:** 🚧 In progress (December 2026). Most notch apps have it (7 of 9 compared), so it is the biggest gap against them.
 
-**Goal:** a temporary place for files at the notch: drag a file onto the notch, take it from there later (drag it out into another app or Finder).
+**Goal:** a temporary place for files at the notch. Drag a file onto the notch to keep it there or to send it with AirDrop; take it back later by dragging it into another app or Finder.
 
-- Most notch apps have one, so its absence is noticeable, but it is low priority: it is a convenience, not a differentiator.
-- Should be built as an extension of Clipboard History (a files view next to `All` / `Text` / `Images`) rather than as a separate widget. The detailed spec is written before implementation.
+**Where it lives:** its own panel surface (`PanelSurface.fileShelf`, shown by `FileShelfView`), not a widget in the reorderable row. A tray button (`tray.full`) in the top bar's right group, next to Settings, opens and closes it from any surface but the terminal; it is not a fourth Clipboard History filter tab, because the left zone of the top bar has no room for one in narrow panels. Swipes do not lead to it: a swipe up from the shelf returns to the widgets, as from Clipboard History.
+
+**Opening while dragging:**
+- Drags send no mouse-moved events, so `AppDelegate` also watches `.leftMouseDragged` with its global monitor. A drag counts only when the drag pasteboard (`NSPasteboard(name: .drag)`) holds file URLs and has changed since the last mouse-up, so dragging a window or a text selection to the top of the screen never opens the panel. The pasteboard is read once per drag, not on every event.
+- `FileDragDetector` classifies drags: a drag counts when the drag pasteboard holds a file URL, an image (PNG/TIFF) or a URL (`FileShelfImporter.draggedTypes`, kept in step with the accepted drop types). The pasteboard is read only while the pointer is near the notch or over the open panel, only until the drag is classified, and on mouse-up only after a drag, so plain clicks read nothing. The same technique (change count of the drag pasteboard, global `.leftMouseDragged` monitor) works in DropShelf's `DragDetector`.
+- A transparent drop window over the notch was considered instead of the drag monitor and rejected: it would take the mouse-moved events the hover activation relies on, and on displays without a notch it would cover menu bar items.
+- When such a drag reaches the notch activation zone (or the open panel), the panel opens or switches to the file shelf and enters drop mode (`PanelState.isFileDropActive`). Leaving the panel while still dragging closes it as usual; the left mouse-up ends drop mode.
+
+**Drop mode:** the files view shows two drop targets side by side at the start of the row: **Keep** (adds the files to the shelf) and **AirDrop** (opens the system AirDrop picker with them). The target under the pointer highlights in the accent color. Dropping anywhere else in the files view also keeps the files.
+
+**Shelf:**
+- Holds references, not copies: each file is stored as a bookmark (`URL.bookmarkData()`, no security scope since BangBar is not sandboxed), so a file that is renamed or moved is still found. A file that no longer resolves is dropped from the shelf when the shelf is shown.
+- Accepted drops (`FileShelfImporter`, adapted from DropShelf's `PasteboardImporter`): real files as they are; an image without a file (dragged from a browser) is saved as `Dropped Image <id>.png`; a web link becomes `<host> <id>.webloc`. These two kinds are BangBar's own copies in `~/Library/Application Support/BangBar/FileShelf/Imports/` and are deleted when their card leaves the shelf (remove, clear, or the limit). Nothing is downloaded: DropShelf fetches files behind links, the shelf keeps the link. Plain text is refused.
+- Up to 50 files; adding more drops the oldest. A file already on the shelf moves to the front instead of appearing twice.
+- Newest first, as a horizontally scrolling row of cards in the clipboard card style: a Quick Look thumbnail (`QLThumbnailGenerator`, the Finder icon until it arrives), the name truncated in the middle, and the size or the item count of a folder.
+- A card can be dragged out into any app or Finder; the file stays on the shelf. Click opens it with its default app. Hover shows a remove button. Context menu: Open, Show in Finder, Copy (writes the file URL to the pasteboard), AirDrop, Remove.
+- The AirDrop target is also a button outside drop mode: clicking it sends every file on the shelf.
+- While the shelf is shown, the top bar's Clear button empties it (it never deletes the user's files, only the shelf's own imported copies), and the clipboard filters and image-group control are hidden.
+- Bookmarks are resolved without UI and without mounting volumes, so a file on an unplugged drive cannot stall the panel; such a file leaves the shelf on the next prune. A card's size or folder item count is read off the main thread.
+- The shelf index is stored in `~/Library/Application Support/BangBar/FileShelf/shelf.json`.
+
+**Not included:** copying files into BangBar's own storage, file conversion, and a compact-strip indicator for the shelf.
 
 ### MoonWidget
 
@@ -1452,6 +1473,62 @@ Found by a second whole-project `/simplify` review; safe fixes were applied in t
 34. **P3 — Keyboard switcher leftovers.** `FocusedTextElement.caret()` could fetch range, position and size in one `AXUIElementCopyMultipleAttributeValues` call; letter patterns (~5 ms) could load off main at launch; the three retype paths in `KeyboardSwitcherService` (manual, auto, undo) could share one helper.
 35. ~~P3 — Automation probe.~~ Done: sleeps only after launching the player; the script runs off main.
 36. **P3 — `HoverPanel.advancePage`** builds its target frame by hand instead of using `expandedFrame(on:page:)`; take it together with item 1.
+
+## Competitive Roadmap (December 2026)
+
+From a comparison with NotchNook, Alcove, Boring Notch, DynamicLake, Atoll, MewNotch, NotchDrop, Notchy and MacNotch in December 2026. Most comparison sources were written by competing app vendors, so treat their feature claims as indicative. Ordered by priority; the File Shelf (above) is first and in progress.
+
+### Dynamic Island on the OLED MacBook Pro
+
+**Status:** ⬜ Waiting for hardware to measure on.
+
+- The 14- and 16-inch MacBook Pro with the PROLED XDR display (announced October 28, 2026, on sale November 6, macOS 27) replaces the notch with Apple's own Dynamic Island, "the new home for Spotlight, Live Activities, and Siri AI". It shows music, calls and AirDrop requests and reacts to touch.
+- Apple has not published the cutout's shape, size or position, how the menu bar wraps it, what `NSScreen.safeAreaInsets` / `auxiliaryTopLeftArea` / `auxiliaryTopRightArea` report there, or an API for third-party content in the island. As of early December 2026 no competitor had announced support.
+- Risks today: `PanelLayout.notchRect(on:)` reads the auxiliary areas. If they are nil there, BangBar treats the display as notch-less and opens its panel over the system island; the compact Now Playing strip would duplicate the music the island already shows; `NotchPanelShape`'s ears assume a notch flush with the top edge.
+- Plan once a machine is available to measure:
+  1. A **pill mode**: the compact strip and the panel grow out of a capsule around the island instead of the eared notch shape. The same mode serves displays without a notch (Alcove does this).
+  2. **Yield to the system island**: hide BangBar's compact strip while the system island shows an activity; a setting with Auto / Always / Never.
+  3. **Touch**: open the panel with a tap on the island area, not only by hovering.
+- First step: a small diagnostic that logs the screen's frame, safe-area insets and auxiliary areas, to be run on the new MacBook Pro.
+
+### Lyrics
+
+- Synced lyrics for the playing track (NotchNook Pro, Atoll and Notchy have them).
+- Source: LRCLIB (`lrclib.net`), a public API without a key. Sends track title, artist, album and duration; add a row to the Privacy table.
+- Shown as the current line in the Now Playing widget, and optionally in the compact strip.
+
+### Weather
+
+- Replaces the "WeatherWidget" idea in the Potential Widget Backlog with a concrete source: Open-Meteo, public and keyless (WeatherKit needs a paid developer account).
+- Location from the Moon widget's location setting (Core Location or the typed city).
+
+### Liquid Glass style
+
+- An optional panel material in Settings › Appearance: today's pure black, or Liquid Glass (`glassEffect`, available on the macOS 26.4 minimum). NotchNook Pro, DynamicLake and MacNotch offer it.
+- Black stays the default; it is what makes the panel read as part of the notch.
+
+### Shortcuts (App Intents)
+
+- App Intents for the Shortcuts app and Spotlight: add a Day Plan, start or stop the Focus Timer, add files to the shelf, show the panel, copy a clipboard item. NotchNook, Notchy and MacNotch offer Shortcuts actions.
+
+### Multiple displays
+
+- A setting to show the panel on the display with the pointer or the active window, not only the built-in one (Boring Notch 2.8 added "follow the active display").
+
+### AI agent status in the notch
+
+- Extend the AI Usage widget to show what Claude Code and Codex are doing: working, waiting for input or approval, finished. A notice grows out of the notch when an agent needs attention; clicking it brings its terminal to the front.
+- Fed by Claude Code hooks writing a small status file, so no private API is involved. NotchNook Pro (agent approvals), Notchy (AI usage) and MacNotch (AI coding monitoring) are moving the same way; BangBar already has the AI Usage base.
+
+### Distribution through Homebrew
+
+- A Homebrew cask, as Boring Notch has. Without a Developer ID the app stays unsigned for Gatekeeper, so the cask must document the first-launch step. Builds on the "Auto-Update" section.
+
+### Not feasible under the current constraints
+
+- **Brightness and keyboard-backlight HUD**: setting the built-in display's brightness needs private frameworks (DisplayServices / CoreDisplay).
+- **Mirroring notifications** (Messages and others): no public API reads other apps' notifications.
+- **Lock-screen widgets and a Face Unlock animation**: drawing over the lock screen needs private window levels.
 
 ## Potential Widget Backlog
 

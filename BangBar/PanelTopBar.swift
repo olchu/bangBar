@@ -11,6 +11,7 @@ struct PanelTopBar: View {
     let height: CGFloat
     /// Not observed: only the clipboard controls below read it, and only while the history is shown.
     let clipboardHistory: ClipboardHistoryService
+    let fileShelf: FileShelfService
     let onOpenSettings: () -> Void
     @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
     @AppStorage(BangBarSettings.Key.clipboardButtonPosition) private var clipboardButtonPositionRaw = ClipboardButtonPosition.nearNotch.rawValue
@@ -45,13 +46,20 @@ struct PanelTopBar: View {
             }
 
             HStack(spacing: 10) {
-                if showsClipboardHistory {
+                if surface == .fileShelf {
+                    FileShelfClearButton(service: fileShelf, accentColor: accentColor)
+                        .transition(.opacity)
+                } else if showsClipboardHistory {
                     ClipboardClearButton(service: clipboardHistory, accentColor: accentColor)
                         .transition(.opacity)
                 }
 
                 if surface == .terminal {
                     TerminalCopyOutputButton(service: terminal)
+                }
+
+                if surface != .terminal {
+                    fileShelfToggleButton
                 }
 
                 PanelTopBarButton(systemImage: "gearshape", help: "Settings", action: onOpenSettings)
@@ -98,13 +106,21 @@ struct PanelTopBar: View {
     }
 
     private var clipboardToggleButton: some View {
+        surfaceToggle(.clipboard, systemImage: showsClipboardHistory ? "square.grid.2x2" : "clipboard", help: "Clipboard history")
+    }
+
+    private var fileShelfToggleButton: some View {
+        surfaceToggle(.fileShelf, systemImage: "tray.full", help: "File shelf")
+    }
+
+    private func surfaceToggle(_ target: PanelSurface, systemImage: String, help: String) -> some View {
         PanelTopBarButton(
-            systemImage: showsClipboardHistory ? "square.grid.2x2" : "clipboard",
-            help: showsClipboardHistory ? "Show widgets" : "Clipboard history",
-            isActive: showsClipboardHistory
+            systemImage: systemImage,
+            help: surface == target ? "Show widgets" : help,
+            isActive: surface == target
         ) {
             withAnimation(.easeOut(duration: 0.18)) {
-                surface = showsClipboardHistory ? .widgets : .clipboard
+                surface = surface == target ? .widgets : target
             }
         }
     }
@@ -150,7 +166,27 @@ private struct ClipboardClearButton: View {
     let accentColor: Color
 
     var body: some View {
-        Button(action: service.clear) {
+        PanelClearButton(isEmpty: service.items.isEmpty, accentColor: accentColor, action: service.clear)
+    }
+}
+
+private struct FileShelfClearButton: View {
+    @ObservedObject var service: FileShelfService
+    let accentColor: Color
+
+    var body: some View {
+        PanelClearButton(isEmpty: service.files.isEmpty, accentColor: accentColor, action: service.clear)
+            .help("Remove all files from the shelf; your files stay where they are, only its copies of dropped images and links are deleted")
+    }
+}
+
+private struct PanelClearButton: View {
+    let isEmpty: Bool
+    let accentColor: Color
+    let action: () -> Void
+
+    var body: some View {
+        Button(action: action) {
             Label("Clear", systemImage: "trash")
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                 .foregroundStyle(accentColor.opacity(0.9))
@@ -159,8 +195,8 @@ private struct ClipboardClearButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(service.items.isEmpty)
-        .opacity(service.items.isEmpty ? 0.35 : 1)
+        .disabled(isEmpty)
+        .opacity(isEmpty ? 0.35 : 1)
     }
 }
 

@@ -21,6 +21,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private lazy var keyboardSwitchNotice = KeyboardSwitchNoticeController(center: notchNotices)
     private lazy var liveActivities = LiveActivityController(center: notchNotices)
     private var compactExpansionGraceUntil: Date = .distantPast
+    private let fileDrag = FileDragDetector()
     private var terminalHotKey: GlobalHotKey?
     private var terminalShortcutObservations: [NSKeyValueObservation] = []
 
@@ -119,12 +120,17 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     func startMouseTracking() {
         stopMouseTracking()
-        // Mouse-up catches a drag released over the notch, since drags send no mouse-moved events.
-        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .mouseEntered, .leftMouseUp]) { [weak self] event in
+        // Drags send no mouse-moved events: mouse-up catches a drag released over the notch, and dragged events
+        // let a file drag open the file shelf.
+        globalMouseMonitor = NSEvent.addGlobalMonitorForEvents(matching: [.mouseMoved, .mouseEntered, .leftMouseDragged, .leftMouseUp]) { [weak self] event in
             self?.handleMouseMove(event)
         }
-        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved]) { [weak self] event in
-            self?.handleMouseMove(event)
+        localMouseMonitor = NSEvent.addLocalMonitorForEvents(matching: [.mouseMoved, .leftMouseDown]) { [weak self] event in
+            if event.type == .leftMouseDown {
+                self?.fileDrag.ownMouseDown()
+            } else {
+                self?.handleMouseMove(event)
+            }
             return event
         }
         logger.info("Mouse tracking started")
@@ -206,26 +212,56 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     func handleMouseMove(_ event: NSEvent) {
+        switch event.type {
+        case .leftMouseDragged:
+            guard fileDrag.update(isNearPanel: isPointerNearPanel()) else { return }
+            // A classified drag stays one after it leaves; only at the notch may it reopen the shelf.
+            if isPointerNearPanel() {
+                hoverPanel?.beginFileDrop()
+            }
+        case .leftMouseUp:
+            fileDrag.mouseUp()
+            hoverPanel?.endFileDrop()
+        case .mouseMoved:
+            fileDrag.mouseMoved()
+        default:
+            break
+        }
         evaluateHover()
         pollHoverForAWhile()
+    }
+
+    private func isPointerNearPanel() -> Bool {
+        let mouseLocation = NSEvent.mouseLocation
+        guard let screen = screenContainingMouse() else { return false }
+        return activationZone(around: triggerZone(on: screen), on: screen).contains(mouseLocation)
+            || (hoverPanel?.isExpandedMode == true && hoverPanel?.frame.contains(mouseLocation) == true)
+    }
+
+    private func triggerZone(on screen: NSScreen) -> NSRect {
+        PanelLayout.notchRect(on: screen) ?? PanelLayout.topCenteredFrame(
+            width: hoverPanel?.frame.width ?? 560,
+            height: NSStatusBar.system.thickness,
+            on: screen
+        )
+    }
+
+    private func activationZone(around triggerZone: NSRect, on screen: NSScreen) -> NSRect {
+        PanelActivationGeometry.zone(
+            around: triggerZone,
+            threshold: BangBarSettings.panelActivationThreshold,
+            screenFrame: screen.frame
+        )
     }
 
     private func evaluateHover() {
         let mouseLocation = NSEvent.mouseLocation
         guard let screen = screenContainingMouse() else { return }
         let screenFrame = screen.frame
-        let triggerZone = PanelLayout.notchRect(on: screen) ?? PanelLayout.topCenteredFrame(
-            width: hoverPanel?.frame.width ?? 560,
-            height: NSStatusBar.system.thickness,
-            on: screen
-        )
+        let triggerZone = triggerZone(on: screen)
 
         let activationThreshold = BangBarSettings.panelActivationThreshold
-        let activationZone = PanelActivationGeometry.zone(
-            around: triggerZone,
-            threshold: activationThreshold,
-            screenFrame: screenFrame
-        )
+        let activationZone = activationZone(around: triggerZone, on: screen)
         let stableTriggerZone = triggerZone.insetBy(dx: -10, dy: -6)
         let isCompactMode = hoverPanel?.isCompactMode == true
         let panelIsOnMouseScreen = hoverPanel?.frame.intersects(screenFrame) == true

@@ -24,6 +24,7 @@ class HoverPanel: NSPanel {
     private let nowPlaying = NowPlayingService()
     private let pomodoro = PomodoroService()
     let clipboardHistory = ClipboardHistoryService()
+    let fileShelf = FileShelfService()
     private let terminal = TerminalSessionService()
     /// AppKit, not SwiftUI: the expanded content is drawn with a `scaleEffect` that would blur terminal text.
     private let terminalContainer = FlippedView()
@@ -137,6 +138,7 @@ class HoverPanel: NSPanel {
             nowPlaying: nowPlaying,
             pomodoro: pomodoro,
             clipboardHistory: clipboardHistory,
+            fileShelf: fileShelf,
             terminal: terminal,
             onOpenSettings: { [weak self] in
                 self?.onOpenSettings?()
@@ -284,7 +286,7 @@ class HoverPanel: NSPanel {
                 showTerminal()
             }
         case (.widgets, true) where defaults.bool(forKey: BangBarSettings.Key.clipboardSwipeNavigationEnabled),
-             (.clipboard, false):
+             (.clipboard, false), (.fileShelf, false):
             TooltipManager.shared.hide()
             withAnimation(.easeOut(duration: 0.16)) {
                 state.surface = towardClipboard ? .clipboard : .widgets
@@ -493,6 +495,18 @@ class HoverPanel: NSPanel {
 
     // MARK: - Animation
 
+    /// A file drag reached the notch: show the file shelf with its drop targets. The terminal is left alone.
+    func beginFileDrop() {
+        guard state.surface != .terminal, !state.isFileDropActive else { return }
+        state.isFileDropActive = true
+        state.surface = .fileShelf
+    }
+
+    func endFileDrop() {
+        guard state.isFileDropActive else { return }
+        state.isFileDropActive = false
+    }
+
     func slideIn(on preferredScreen: NSScreen? = nil) {
         wantsExpandedPanel = true
         cancelPendingTransition()
@@ -514,7 +528,7 @@ class HoverPanel: NSPanel {
         }
 
         state.topSafeInset = PanelLayout.topSafeInset(on: screen)
-        if clipboardHistory.isCollectingImages, state.surface != .terminal {
+        if clipboardHistory.isCollectingImages, state.surface != .terminal, !state.isFileDropActive {
             state.surface = .clipboard
             state.clipboardFilter = .images
         }
@@ -686,6 +700,7 @@ class HoverPanel: NSPanel {
         isHiding = true
         state.contentVisible = false
         state.surface = .widgets
+        state.isFileDropActive = false
         state.currentPage = 0
 
         if clipboardHistory.isCollectingImages || pomodoro.isRunning || nowPlaying.isCurrentlyPlaying {

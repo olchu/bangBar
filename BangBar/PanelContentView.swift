@@ -7,6 +7,7 @@ struct PanelContentView: View {
     let nowPlaying: NowPlayingService
     let pomodoro: PomodoroService
     let clipboardHistory: ClipboardHistoryService
+    let fileShelf: FileShelfService
     let terminal: TerminalSessionService
     let onOpenSettings: () -> Void
     let onCloseTerminal: () -> Void
@@ -72,7 +73,14 @@ struct PanelContentView: View {
                             .allowsHitTesting(!hidesWidgets)
                             .accessibilityHidden(hidesWidgets)
 
-                        if state.surface == .clipboard {
+                        if state.surface == .fileShelf {
+                            FileShelfView(
+                                service: fileShelf,
+                                isDropActive: state.isFileDropActive,
+                                topSafeInset: state.topSafeInset
+                            )
+                            .transition(.opacity)
+                        } else if state.surface == .clipboard {
                             ClipboardHistoryView(
                                 service: clipboardHistory,
                                 filter: state.clipboardFilter,
@@ -118,6 +126,7 @@ struct PanelContentView: View {
                         width: geo.size.width,
                         height: state.topSafeInset,
                         clipboardHistory: clipboardHistory,
+                        fileShelf: fileShelf,
                         onOpenSettings: onOpenSettings
                     )
                     .opacity(state.contentVisible ? 1.0 : 0.0)
