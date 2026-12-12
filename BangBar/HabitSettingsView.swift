@@ -244,24 +244,6 @@ private struct MetricDivider: View {
     }
 }
 
-private struct ProgressLine: View {
-    let progress: Double
-    let accentColor: Color
-
-    var body: some View {
-        GeometryReader { proxy in
-            ZStack(alignment: .leading) {
-                Capsule().fill(Color.white.opacity(0.08))
-                Capsule()
-                    .fill(accentColor)
-                    .frame(width: proxy.size.width * min(max(progress, 0), 1))
-            }
-        }
-        .frame(height: 3)
-        .animation(.easeOut(duration: 0.2), value: progress)
-    }
-}
-
 private struct TrackerHeader: View {
     let dates: [Date]
     let accentColor: Color

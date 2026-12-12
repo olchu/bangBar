@@ -18,9 +18,9 @@ final class FileShelfService: ObservableObject {
     private let storageURL: URL
     /// Where dropped images and web links are written; these copies belong to the shelf and leave with their card.
     let importsDirectory: URL
-    /// Images and links dropped on AirDrop never join the shelf, so their copies go where the system cleans up.
-    nonisolated static let airDropImportsDirectory = FileManager.default.temporaryDirectory
-        .appendingPathComponent("BangBar AirDrop", isDirectory: true)
+    /// Images and links dropped on AirDrop or Convert never join the shelf, so their copies go where the system cleans up.
+    nonisolated static let transientImportsDirectory = FileManager.default.temporaryDirectory
+        .appendingPathComponent("BangBar Drops", isDirectory: true)
     private let writeQueue = DispatchQueue(label: "BangBar.FileShelf.write", qos: .utility)
     private var resolvedURLs: [UUID: URL] = [:]
 

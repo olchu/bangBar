@@ -25,6 +25,7 @@ class HoverPanel: NSPanel {
     private let pomodoro = PomodoroService()
     let clipboardHistory = ClipboardHistoryService()
     let fileShelf = FileShelfService()
+    lazy var fileConversion = FileConversionService(shelf: fileShelf)
     private let terminal = TerminalSessionService()
     /// AppKit, not SwiftUI: the expanded content is drawn with a `scaleEffect` that would blur terminal text.
     private let terminalContainer = FlippedView()
@@ -139,6 +140,7 @@ class HoverPanel: NSPanel {
             pomodoro: pomodoro,
             clipboardHistory: clipboardHistory,
             fileShelf: fileShelf,
+            fileConversion: fileConversion,
             terminal: terminal,
             onOpenSettings: { [weak self] in
                 self?.onOpenSettings?()

@@ -51,3 +51,50 @@ extension View {
             }
     }
 }
+
+struct ProgressLine: View {
+    let progress: Double
+    let accentColor: Color
+
+    var body: some View {
+        GeometryReader { proxy in
+            ZStack(alignment: .leading) {
+                Capsule().fill(Color.white.opacity(0.08))
+                Capsule()
+                    .fill(accentColor)
+                    .frame(width: proxy.size.width * min(max(progress, 0), 1))
+            }
+        }
+        .frame(height: 3)
+        .animation(.easeOut(duration: 0.2), value: progress)
+    }
+}
+
+/// The file shelf's card frame: fixed size, card chrome, and a corner button that appears on hover.
+struct ShelfCardFrame<Content: View>: View {
+    let accentColor: Color
+    let buttonHelp: String
+    let buttonAction: () -> Void
+    @ViewBuilder let content: Content
+    @State private var isHovering = false
+
+    var body: some View {
+        content
+            .padding(8)
+            .frame(width: 112, height: clipboardCardHeight)
+            .panelCardChrome(isHighlighted: isHovering, accentColor: accentColor)
+            .overlay(alignment: .topTrailing) {
+                if isHovering {
+                    CardOverlayButton(systemImage: "xmark", tint: accentColor.opacity(0.95), help: buttonHelp, action: buttonAction)
+                        .padding(5)
+                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
+                }
+            }
+            .contentShape(.rect)
+            .onHover { hovering in
+                withAnimation(.easeOut(duration: 0.12)) {
+                    isHovering = hovering
+                }
+            }
+    }
+}

@@ -483,7 +483,43 @@ When the playing app is a scriptable browser, Now Playing shows the playing page
 - Bookmarks are resolved without UI and without mounting volumes, so a file on an unplugged drive cannot stall the panel; such a file leaves the shelf on the next prune. A card's size or folder item count is read off the main thread.
 - The shelf index is stored in `~/Library/Application Support/BangBar/FileShelf/shelf.json`.
 
-**Not included:** copying files into BangBar's own storage, file conversion, and a compact-strip indicator for the shelf.
+**Not included:** copying the user's files into BangBar's own storage, and a compact-strip indicator for the shelf.
+
+#### Converter
+
+**Status:** 🚧 In progress (December 2026). NotchNook Pro and DynamicLake have file conversion.
+
+**Where:** part of the file shelf, not a separate widget: a drag to the notch already opens the shelf, and a widget on the widgets page would compete with that drag.
+- A third drop tile, **Convert**, between Keep and AirDrop.
+- A **Convert to** submenu in a shelf card's context menu, listing the formats for that file.
+
+**Flow:**
+- Dropping files on Convert shows a format picker in place of the file row: a title such as `Convert 2 images` and one button per format, plus Cancel. Only formats that suit every dropped file are offered; a drop that mixes kinds (an image and an audio file) says so and offers nothing. The kind comes from the file extension alone, so asking costs no disk access. The picker is view state of the shelf and does not survive the panel closing.
+- Choosing a format queues one job per file; at most two run at once, because the video encoders already use every core. Jobs appear as cards at the start of the file row with the source name, the target format and a progress bar, and can be cancelled (a cancelled or failed job deletes its partial output). A failed job stays as a card with the error until dismissed. Each job is its own observable and reports progress only when it moved by a percent, so a fast audio conversion does not flood the main thread.
+- Jobs belong to `FileConversionService` (owned by `HoverPanel`, next to `FileShelfService`), so they keep running when the panel closes. The service looks for ffmpeg once, off the main thread, when it is created.
+- Each result is saved next to its original under the same name with the new extension (`photo.heic` → `photo.jpg`); an existing file or another job's output is never overwritten (`photo 2.jpg`). When the original's folder is not writable, the result goes to `~/Downloads`. A browser image or link dropped on Convert is first copied to `FileShelfService.transientImportsDirectory`; its result goes into the shelf's own imports, since the copy is temporary. The result is added to the front of the shelf.
+
+**Formats.** Each `ConversionFormat` has up to two recipes, a native one and an ffmpeg one (arguments plus the encoders they need), and a preference. The preferred recipe runs first; when it cannot read the source, the other takes over. A format is offered when it has a native recipe, or when ffmpeg is found at `/opt/homebrew/bin/ffmpeg` or `/usr/local/bin/ffmpeg` and its build has every encoder the recipe needs (checked once per launch with `ffmpeg -encoders`). ffmpeg runs locally through `Process`.
+
+| Source | Native (ImageIO / AVFoundation) | With ffmpeg |
+|---|---|---|
+| Image (anything ImageIO reads, incl. WebP, RAW, HEIC) | JPEG, PNG, HEIC, AVIF, TIFF, GIF, PDF (each only if ImageIO can write it on this Mac) | WebP (`libwebp`) |
+| Audio (anything Core Audio reads) | M4A (AAC, variable bit rate, at most 48 kHz), M4A Lossless (ALAC), WAV, AIFF, FLAC | MP3 (`libmp3lame`, VBR `-q:a 0`), Opus (`libopus`) |
+| Video | MP4 (H.264), MOV (HEVC), MP4 720p, GIF (up to 480 px wide, 10 fps, first 15 s), M4A (audio track) | WebM (`libvpx-vp9` + `libopus`, `yuv420p`), MP3 (audio track) |
+
+- Images keep their pixel size, orientation and metadata; lossy formats use quality 0.9. Transparency turns white in a JPEG. A multi-frame source writes its first frame, except GIF to GIF. Images going to ffmpeg (WebP) are encoded from an upright uncompressed TIFF that ImageIO decodes first, because ffmpeg ignores EXIF orientation and cannot read every HEIC.
+- Audio keeps its bit depth (16 or 24) in the lossless formats; a source above 48 kHz is resampled for AAC with `AVAudioConverter`; more than two channels keep their channel layout.
+- Video exports are optimized for streaming (`shouldOptimizeForNetworkUse`, the faststart equivalent). The audio-track formats (Audio M4A, Audio MP3) check for a sound track first, whichever recipe runs, and fail with "This video has no audio track".
+- GIF: 10 fps because GIF frame delays are in hundredths of a second (12 fps would play fast). With ffmpeg, GIFs come from its palette pipeline (`palettegen` / `paletteuse` with `sierra2_4a` dithering), which looks far better than ImageIO's fixed quantizer.
+- **Sources macOS cannot read** (MKV, WebM, AVI, Ogg, WMA; MKV is recognized by its extension because it has no system type) go through ffmpeg when it is installed, with arguments per format: H.264 via `libx264 -crf 20 -pix_fmt yuv420p -movflags +faststart`, HEVC via `hevc_videotoolbox` tagged `hvc1` so QuickTime plays it, audio via ffmpeg's own AAC, ALAC, FLAC and PCM encoders. Without ffmpeg such a file fails with a message saying that installing ffmpeg adds formats.
+- macOS cannot encode MP3 or WebP itself, so without ffmpeg those formats are simply absent.
+- An output that is empty after conversion counts as a failure and is deleted.
+
+**Engine:** `FileConverter`, `nonisolated` and `@concurrent` (the target's approachable concurrency would otherwise run it on the main actor). Images through `CGImageSource` / `CGImageDestination`; audio through `AVAudioFile` read and write in chunks; video through `AVAssetExportSession` (progress from its states) and, for GIF without ffmpeg, `AVAssetImageGenerator` frames into an ImageIO GIF (a frame that fails to decode repeats the previous one, so the declared frame count holds); ffmpeg with `-loglevel error -progress pipe:1 -nostats -n`, progress from `out_time_us` (lines buffered across pipe reads) against the duration from AVFoundation or, for containers it cannot open, `ffprobe`. stderr is drained continuously and its last line becomes the error.
+
+**Learned from open-source converters** (ideas only; their code is GPL or proprietary and BangBar is MIT): EasyConvert (native first, ffmpeg fallback), Flux (ffmpeg arguments and progress parsing), Gifski (GIF frame timing), PureMP3 (MP3 VBR presets).
+
+**Not included:** batch settings (quality, size, bitrate pickers), merging files, a notice when a job finishes while the panel is closed.
 
 ### MoonWidget
 

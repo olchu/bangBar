@@ -4,10 +4,13 @@ import SwiftUI
 
 struct FileShelfView: View {
     @ObservedObject var service: FileShelfService
+    @ObservedObject var conversion: FileConversionService
     let isDropActive: Bool
     let topSafeInset: CGFloat
     @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
     @State private var isAirDropTargeted = false
+    @State private var isConvertTargeted = false
+    @State private var pendingConversion: [URL]?
     @State private var isShelfTargeted = false
 
     private var accentColor: Color { Color(hex: accentColorHex) }
@@ -16,7 +19,18 @@ struct FileShelfView: View {
         HStack(spacing: 12) {
             dropTiles
 
-            if service.files.isEmpty {
+            if let sources = pendingConversion {
+                ConversionFormatPicker(
+                    sources: sources,
+                    formats: conversion.formats(for: sources),
+                    accentColor: accentColor,
+                    onPick: { format in
+                        pendingConversion = nil
+                        conversion.start(sources, as: format)
+                    },
+                    onCancel: { pendingConversion = nil }
+                )
+            } else if service.files.isEmpty && conversion.jobs.isEmpty {
                 emptyState
             } else {
                 fileRow
@@ -27,7 +41,7 @@ struct FileShelfView: View {
         .padding(.top, topSafeInset)
         .padding(.bottom, PanelLayout.expandedVisibleEdgePadding)
         .contentShape(.rect)
-        // Everywhere but the AirDrop tile keeps the drop, the Keep tile included.
+        // Everywhere but the AirDrop and Convert tiles keeps the drop, the Keep tile included.
         .onDrop(of: FileShelfImporter.acceptedTypes, isTargeted: $isShelfTargeted) { providers in
             importDrop(providers, into: service.importsDirectory, then: service.add)
         }
@@ -35,7 +49,7 @@ struct FileShelfView: View {
     }
 
     private var dropTiles: some View {
-        VStack(spacing: 6) {
+        VStack(spacing: 5) {
             FileShelfDropTile(
                 title: "Keep",
                 systemImage: "tray.and.arrow.down",
@@ -44,6 +58,21 @@ struct FileShelfView: View {
                 isDropActive: isDropActive,
                 isTargeted: isShelfTargeted
             )
+
+            FileShelfDropTile(
+                title: "Convert",
+                systemImage: "arrow.triangle.2.circlepath",
+                help: "Drop images, audio or video to convert them",
+                accentColor: accentColor,
+                isDropActive: isDropActive,
+                isTargeted: isConvertTargeted
+            )
+            .onDrop(of: FileShelfImporter.acceptedTypes, isTargeted: $isConvertTargeted) { providers in
+                importDrop(providers, into: FileShelfService.transientImportsDirectory) { urls in
+                    guard !urls.isEmpty else { return }
+                    pendingConversion = urls
+                }
+            }
 
             Button(action: service.sendAllWithAirDrop) {
                 FileShelfDropTile(
@@ -57,7 +86,7 @@ struct FileShelfView: View {
             }
             .buttonStyle(ClipboardCardButtonStyle())
             .onDrop(of: FileShelfImporter.acceptedTypes, isTargeted: $isAirDropTargeted) { providers in
-                importDrop(providers, into: FileShelfService.airDropImportsDirectory, then: FileShelfService.sendWithAirDrop)
+                importDrop(providers, into: FileShelfService.transientImportsDirectory, then: FileShelfService.sendWithAirDrop)
             }
         }
         .frame(width: 112, height: clipboardCardHeight)
@@ -66,11 +95,23 @@ struct FileShelfView: View {
     private var fileRow: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             LazyHStack(spacing: 12) {
+                ForEach(conversion.jobs) { job in
+                    ConversionJobCard(
+                        job: job,
+                        accentColor: accentColor,
+                        onCancel: { conversion.cancel(job) },
+                        onDismiss: { conversion.dismiss(job) }
+                    )
+                }
+
                 ForEach(service.files) { file in
+                    let url = service.url(for: file)
                     FileShelfCard(
                         name: file.name,
-                        url: service.url(for: file),
+                        url: url,
                         accentColor: accentColor,
+                        formats: url.map { conversion.formats(for: [$0]) } ?? [],
+                        onConvert: { format in url.map { conversion.start([$0], as: format) } },
                         onRemove: { service.remove(file) }
                     )
                 }
@@ -138,30 +179,17 @@ private struct FileShelfCard: View {
     let name: String
     let url: URL?
     let accentColor: Color
+    let formats: [ConversionFormat]
+    let onConvert: (ConversionFormat) -> Void
     let onRemove: () -> Void
-    @State private var isHovering = false
 
     var body: some View {
-        FileShelfCardLabel(name: name, url: url, accentColor: accentColor)
-            .padding(8)
-            .frame(width: 112, height: clipboardCardHeight)
-            .panelCardChrome(isHighlighted: isHovering, accentColor: accentColor)
-            .overlay(alignment: .topTrailing) {
-                if isHovering {
-                    CardOverlayButton(systemImage: "xmark", tint: accentColor.opacity(0.95), help: "Remove from shelf", action: onRemove)
-                        .padding(5)
-                        .transition(.opacity.combined(with: .scale(scale: 0.85)))
-                }
-            }
-            .contentShape(.rect)
+        ShelfCardFrame(accentColor: accentColor, buttonHelp: "Remove from shelf", buttonAction: onRemove) {
+            FileShelfCardLabel(name: name, url: url, accentColor: accentColor)
+        }
             .onTapGesture { url.map(FileShelfService.open) }
             .onDrag {
                 url.flatMap { NSItemProvider(contentsOf: $0) } ?? NSItemProvider()
-            }
-            .onHover { hovering in
-                withAnimation(.easeOut(duration: 0.12)) {
-                    isHovering = hovering
-                }
             }
             .contextMenu {
                 if let url {
@@ -169,6 +197,13 @@ private struct FileShelfCard: View {
                     Button("Show in Finder") { FileShelfService.revealInFinder(url) }
                     Button("Copy") { FileShelfService.copy(url) }
                     Button("AirDrop") { FileShelfService.sendWithAirDrop([url]) }
+                    if !formats.isEmpty {
+                        Menu("Convert to") {
+                            ForEach(formats) { format in
+                                Button(format.title) { onConvert(format) }
+                            }
+                        }
+                    }
                     Divider()
                 }
                 Button("Remove from Shelf", role: .destructive, action: onRemove)

@@ -8,6 +8,7 @@ struct PanelContentView: View {
     let pomodoro: PomodoroService
     let clipboardHistory: ClipboardHistoryService
     let fileShelf: FileShelfService
+    let fileConversion: FileConversionService
     let terminal: TerminalSessionService
     let onOpenSettings: () -> Void
     let onCloseTerminal: () -> Void
@@ -76,6 +77,7 @@ struct PanelContentView: View {
                         if state.surface == .fileShelf {
                             FileShelfView(
                                 service: fileShelf,
+                                conversion: fileConversion,
                                 isDropActive: state.isFileDropActive,
                                 topSafeInset: state.topSafeInset
                             )
