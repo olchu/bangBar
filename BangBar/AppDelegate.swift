@@ -232,10 +232,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func isPointerNearPanel() -> Bool {
-        let mouseLocation = NSEvent.mouseLocation
         guard let screen = screenContainingMouse() else { return false }
-        return activationZone(around: triggerZone(on: screen), on: screen).contains(mouseLocation)
-            || (hoverPanel?.isExpandedMode == true && hoverPanel?.frame.contains(mouseLocation) == true)
+        return fileDropZone(on: screen).contains(NSEvent.mouseLocation)
+    }
+
+    /// Where a file drag opens the shelf: the whole area the open panel covers, not only the notch. macOS opens
+    /// Mission Control when a drag reaches the top edge, so the shelf has to be open before the pointer gets there.
+    private func fileDropZone(on screen: NSScreen) -> NSRect {
+        let panelArea = PanelLayout.topCenteredFrame(
+            width: max(hoverPanel?.frame.width ?? 0, PanelLayout.compactMinimumWidth),
+            height: PanelLayout.expandedHeight(on: screen),
+            on: screen
+        )
+        return panelArea.union(activationZone(around: triggerZone(on: screen), on: screen))
     }
 
     private func triggerZone(on screen: NSScreen) -> NSRect {
@@ -265,7 +274,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let stableTriggerZone = triggerZone.insetBy(dx: -10, dy: -6)
         let isCompactMode = hoverPanel?.isCompactMode == true
         let panelIsOnMouseScreen = hoverPanel?.frame.intersects(screenFrame) == true
-        let shouldOpenPanel = if isCompactMode && panelIsOnMouseScreen {
+        let shouldOpenPanel = if fileDrag.isDraggingFiles && fileDropZone(on: screen).contains(mouseLocation) {
+            true
+        } else if isCompactMode && panelIsOnMouseScreen {
             hoverPanel?.containsCompactHoverPoint(
                 mouseLocation,
                 activationThreshold: activationThreshold
