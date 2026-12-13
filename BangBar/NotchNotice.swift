@@ -96,6 +96,10 @@ private enum NotchNoticePresentation: Equatable {
 final class NotchNoticeCenter {
     private static let hideAnimationDuration: TimeInterval = 0.16
     private static let revealAnimation = Animation.spring(response: 0.36, dampingFraction: 0.76)
+    private static let spaceBehavior: NSWindow.CollectionBehavior = [
+        .canJoinAllSpaces, .canJoinAllApplications, .fullScreenAuxiliary, .stationary, .ignoresCycle
+    ]
+    private static let spaceRestoreDelay: TimeInterval = 0.2
 
     var isSuppressed: () -> Bool = { false }
     var compactPanelFrame: () -> NSRect? = { nil }
@@ -108,6 +112,7 @@ final class NotchNoticeCenter {
     private var revealWorkItem: DispatchWorkItem?
     private var hideWorkItem: DispatchWorkItem?
     private var orderOutWorkItem: DispatchWorkItem?
+    private var spaceRestoreWorkItem: DispatchWorkItem?
 
     func present(_ notice: NotchNotice, overridesSuppression: Bool = false) {
         guard overridesSuppression || !isSuppressed(), let presentation = presentation(for: notice) else { return }
@@ -180,6 +185,7 @@ final class NotchNoticeCenter {
         window.contentView?.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         window.orderFrontRegardless()
+        joinActiveSpace()
         let grow = DispatchWorkItem { [weak self] in
             guard let self else { return }
             revealWorkItem = nil
@@ -189,6 +195,23 @@ final class NotchNoticeCenter {
         }
         revealWorkItem = grow
         DispatchQueue.main.async(execute: grow)
+    }
+
+    /// Despite `canJoinAllSpaces`, after Space switches the window can come up on an inactive Space and never be
+    /// seen; moving it to the active one on ordering, as `HoverPanel` does, brings it back.
+    private func joinActiveSpace() {
+        guard !window.isOnActiveSpace else { return }
+        window.orderOut(nil)
+        window.collectionBehavior = Self.spaceBehavior.subtracting(.canJoinAllSpaces).union(.moveToActiveSpace)
+        window.orderFrontRegardless()
+        spaceRestoreWorkItem?.cancel()
+        let restore = DispatchWorkItem { [weak self] in
+            guard let self else { return }
+            spaceRestoreWorkItem = nil
+            window.collectionBehavior = Self.spaceBehavior
+        }
+        spaceRestoreWorkItem = restore
+        DispatchQueue.main.asyncAfter(deadline: .now() + Self.spaceRestoreDelay, execute: restore)
     }
 
     private func finishHiding() {
@@ -233,7 +256,7 @@ final class NotchNoticeCenter {
             defer: false
         )
         panel.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)
-        panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        panel.collectionBehavior = Self.spaceBehavior
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
