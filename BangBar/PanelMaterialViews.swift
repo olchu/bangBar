@@ -13,24 +13,28 @@ struct PanelBackground: View {
     let stripHeight: CGFloat
 
     var body: some View {
-        ZStack(alignment: .top) {
-            switch material {
-            case .black:
-                Color.black
-            case .graphite:
-                PanelMaterial.graphiteColor
-            case .liquidGlass:
-                // Plain glass is too light for widgets made for a dark surface, and a black glass tint lightens it.
-                Color.clear
-                    .glassEffect(.regular, in: Rectangle())
-                    .overlay(Color.black.opacity(0.45))
-            }
-
+        // An overlay, so the strip never sizes the background: the compact strip is shorter than strip plus blend.
+        materialFill.overlay(alignment: .top) {
             VStack(spacing: 0) {
                 Color.black.frame(height: stripHeight)
                 LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
                     .frame(height: Self.stripBlend)
             }
+        }
+    }
+
+    @ViewBuilder
+    private var materialFill: some View {
+        switch material {
+        case .black:
+            Color.black
+        case .graphite:
+            PanelMaterial.graphiteColor
+        case .liquidGlass:
+            // Plain glass is too light for widgets made for a dark surface, and a black glass tint lightens it.
+            Color.clear
+                .glassEffect(.regular, in: Rectangle())
+                .overlay(Color.black.opacity(0.45))
         }
     }
 }
