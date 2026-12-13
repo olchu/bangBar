@@ -1,5 +1,4 @@
 import SwiftUI
-import AVFoundation
 import AppKit
 
 struct ClockWidget: View {
@@ -141,7 +140,7 @@ struct ClockWidget: View {
 
         var body: some View {
             HStack(alignment: .center, spacing: 8) {
-                LoopingVideoView(resourceName: "man", isPlaying: isPanelContentVisible)
+                MaskedLoopAnimation(resourceName: "man", isPlaying: isPanelContentVisible)
                     .frame(width: 55, height: 55)
                     .colorMultiply(tintWalkingMan ? accentColor : .white)
 
@@ -161,117 +160,6 @@ struct ClockWidget: View {
                 .frame(maxWidth: .infinity, alignment: .center)
             }
             .frame(maxWidth: .infinity, minHeight: 50, alignment: .leading)
-        }
-    }
-
-    private struct LoopingVideoView: NSViewRepresentable {
-        let resourceName: String
-        let isPlaying: Bool
-
-        func makeCoordinator() -> Coordinator {
-            Coordinator()
-        }
-
-        func makeNSView(context: Context) -> VideoContainerView {
-            let view = VideoContainerView()
-            view.playerLayer.videoGravity = .resizeAspect
-            return view
-        }
-
-        func updateNSView(_ view: VideoContainerView, context: Context) {
-            context.coordinator.wantsPlaying = isPlaying
-            if let player = context.coordinator.player {
-                isPlaying ? player.play() : player.pause()
-                return
-            }
-
-            guard let url = Bundle.main.url(forResource: resourceName, withExtension: "mp4") else { return }
-
-            let player = AVQueuePlayer()
-            player.isMuted = true
-            player.actionAtItemEnd = .none
-            player.automaticallyWaitsToMinimizeStalling = false
-            let coordinator = context.coordinator
-            coordinator.player = player
-            view.playerLayer.player = player
-            if isPlaying {
-                player.play()
-            }
-
-            Task { @MainActor in
-                let item = await Self.loopingItem(from: url)
-                guard coordinator.player === player else { return }
-                coordinator.looper = AVPlayerLooper(player: player, templateItem: item)
-                // The queue was empty when playback was first requested; apply the latest state now that it has items.
-                coordinator.wantsPlaying ? player.play() : player.pause()
-            }
-        }
-
-        private static func loopingItem(from url: URL) async -> AVPlayerItem {
-            let asset = AVURLAsset(url: url)
-            let composition = AVMutableComposition()
-
-            guard let sourceTrack = try? await asset.loadTracks(withMediaType: .video).first,
-                  let properties = try? await sourceTrack.load(.nominalFrameRate, .timeRange, .preferredTransform),
-                  let compositionTrack = composition.addMutableTrack(
-                    withMediaType: .video,
-                    preferredTrackID: kCMPersistentTrackID_Invalid
-                  ) else {
-                return AVPlayerItem(url: url)
-            }
-
-            let (nominalFrameRate, sourceRange, preferredTransform) = properties
-            let frameRate = max(Double(nominalFrameRate), 1)
-            let frameDuration = CMTime(seconds: 1 / frameRate, preferredTimescale: sourceRange.duration.timescale)
-            let duration = CMTimeMaximum(.zero, sourceRange.duration - frameDuration)
-            let timeRange = CMTimeRange(start: sourceRange.start, duration: duration)
-
-            do {
-                try compositionTrack.insertTimeRange(timeRange, of: sourceTrack, at: .zero)
-                compositionTrack.preferredTransform = preferredTransform
-            } catch {
-                return AVPlayerItem(url: url)
-            }
-
-            let item = AVPlayerItem(asset: composition)
-            item.preferredForwardBufferDuration = 0
-            return item
-        }
-
-        static func dismantleNSView(_ view: VideoContainerView, coordinator: Coordinator) {
-            coordinator.player?.pause()
-            coordinator.looper = nil
-            coordinator.player = nil
-            view.playerLayer.player = nil
-        }
-
-        final class Coordinator {
-            var player: AVQueuePlayer?
-            var looper: AVPlayerLooper?
-            var wantsPlaying = false
-        }
-
-        final class VideoContainerView: NSView {
-            let playerLayer = AVPlayerLayer()
-
-            override init(frame frameRect: NSRect) {
-                super.init(frame: frameRect)
-                wantsLayer = true
-                layer?.backgroundColor = NSColor.clear.cgColor
-                playerLayer.backgroundColor = NSColor.clear.cgColor
-                playerLayer.masksToBounds = true
-                layer?.addSublayer(playerLayer)
-            }
-
-            @available(*, unavailable)
-            required init?(coder: NSCoder) {
-                nil
-            }
-
-            override func layout() {
-                super.layout()
-                playerLayer.frame = bounds
-            }
         }
     }
 

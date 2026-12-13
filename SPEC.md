@@ -121,7 +121,7 @@ Album artwork should read visually as one continuous element between compact and
 - Panel constants and observable panel animation state live in `PanelLayout.swift`.
 - Widget implementations are split by responsibility:
   - `NowPlayingWidgets.swift`: expanded now-playing widget, compact now-playing widget, artwork placeholder, artwork hero transition, and playing indicator;
-  - `ClockWidget.swift`: clock header, calendar event rendering, empty calendar state, and looping no-plans MP4 view;
+  - `ClockWidget.swift`: clock header, calendar event rendering, empty calendar state, and the no-plans walking figure (`MaskedLoopAnimation`: `man.mp4` decoded once into frames with its black made transparent, cycled by Core Animation, so it sits on any panel material);
   - `MirrorWidget.swift`: mirror button, camera preview SwiftUI wrapper, and AppKit preview container;
   - `ClipboardHistoryView.swift`: clipboard history surface, item cards, image-group cards, and group detail view;
   - `CompactClipboardGroupWidget.swift`: compact image-collection status shown while a group is active;
