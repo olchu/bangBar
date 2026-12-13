@@ -140,7 +140,7 @@ struct ClockWidget: View {
 
         var body: some View {
             HStack(alignment: .center, spacing: 8) {
-                MaskedLoopAnimation(resourceName: "man", isPlaying: isPanelContentVisible)
+                MaskedLoopAnimation(resourceName: "man", pointSize: 55, isPlaying: isPanelContentVisible)
                     .frame(width: 55, height: 55)
                     .colorMultiply(tintWalkingMan ? accentColor : .white)
 

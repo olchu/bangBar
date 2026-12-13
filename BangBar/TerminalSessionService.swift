@@ -301,4 +301,3 @@ private enum GitHead {
         return head.isEmpty ? nil : String(head.prefix(7))
     }
 }
-

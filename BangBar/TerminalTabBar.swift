@@ -29,23 +29,45 @@ struct TerminalTabBar: View {
 /// A labeled button in the top bar rather than an icon: DropTerm users look for it, and over the terminal's text
 /// it covered the right-hand prompt.
 struct TerminalCopyOutputButton: View {
+    private static let help = "Copy last command output (⇧⌘C)"
+
     @ObservedObject var service: TerminalSessionService
     let accentColor: Color
+    var showsTitle = true
     @State private var showsCopied = false
+    @State private var copyCount = 0
 
     var body: some View {
         if service.canCopyLastOutput {
+            button
+                .transition(.opacity)
+        }
+    }
+
+    @ViewBuilder
+    private var button: some View {
+        let systemImage = showsCopied ? "checkmark" : "doc.on.doc"
+        if showsTitle {
             PanelTopBarTextButton(
                 title: showsCopied ? "Copied" : "Copy output",
-                systemImage: showsCopied ? "checkmark" : "doc.on.doc",
-                accentColor: accentColor
-            ) {
-                guard service.copyLastOutput() else { return }
-                showsCopied = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { showsCopied = false }
-            }
-            .help("Copy last command output (⇧⌘C)")
-            .transition(.opacity)
+                systemImage: systemImage,
+                accentColor: accentColor,
+                action: copy
+            )
+            .help(Self.help)
+        } else {
+            PanelTopBarButton(systemImage: systemImage, help: Self.help, action: copy)
+        }
+    }
+
+    private func copy() {
+        guard service.copyLastOutput() else { return }
+        copyCount += 1
+        let count = copyCount
+        showsCopied = true
+        // Only the latest copy resets the label, or a quick second copy would lose its "Copied" early.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) {
+            if copyCount == count { showsCopied = false }
         }
     }
 }

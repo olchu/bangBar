@@ -241,6 +241,8 @@ final class PanelState: ObservableObject {
     /// A file drag from another app is over the panel; the file shelf shows its drop targets.
     @Published var isFileDropActive = false
     @Published var topSafeInset = PanelLayout.topBarHeight
+    /// The camera housing's size on the panel's screen; zero on displays without a notch.
+    @Published var notchSize = CGSize.zero
     @Published var currentPage = 0
 }
 

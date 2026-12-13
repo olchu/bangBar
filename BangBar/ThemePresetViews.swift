@@ -63,7 +63,11 @@ private struct ThemePresetPreview: View {
 
             panel
                 .fill(materialFill)
-                .overlay(alignment: .top) { Color.black.frame(height: 7) }
+                .overlay(alignment: .top) {
+                    if preset.material.hasNotchStrip {
+                        Color.black.frame(height: 7)
+                    }
+                }
                 .clipShape(panel)
                 .overlay {
                     if preset.glowingOutline {

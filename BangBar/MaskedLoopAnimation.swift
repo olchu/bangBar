@@ -6,13 +6,15 @@ import SwiftUI
 /// panel material. The clip is decoded once into small frames that Core Animation cycles, with no player running.
 struct MaskedLoopAnimation: NSViewRepresentable {
     let resourceName: String
+    /// The side it is shown at; frames are decoded at twice that, for Retina.
+    let pointSize: CGFloat
     let isPlaying: Bool
 
     func makeNSView(context: Context) -> AnimationView {
         let view = AnimationView()
         if let url = Bundle.main.url(forResource: resourceName, withExtension: "mp4") {
             Task { @MainActor in
-                view.frames = await MaskedLoopFrames.frames(for: url)
+                view.frames = await MaskedLoopFrames.frames(for: url, pixelSide: Int(pointSize * 2))
             }
         }
         return view
@@ -39,6 +41,8 @@ struct MaskedLoopAnimation: NSViewRepresentable {
         override init(frame frameRect: NSRect) {
             super.init(frame: frameRect)
             wantsLayer = true
+            // A standalone layer animates every change implicitly: it would grow into place and cross-fade on pause.
+            frameLayer.actions = ["contents": NSNull(), "bounds": NSNull(), "position": NSNull()]
             frameLayer.contentsGravity = .resizeAspect
             layer?.addSublayer(frameLayer)
         }
@@ -70,29 +74,30 @@ struct MaskedLoopAnimation: NSViewRepresentable {
 
 nonisolated enum MaskedLoopFrames {
     static let framesPerSecond = 30.0
-    /// Twice the 55 pt the clock widget shows it at.
-    private static let pixelSide = 110
     /// The figure is mid grey; brightness is stretched so it turns fully opaque.
     private static let alphaGain = 2.2
 
-    @MainActor private static var cache: [URL: [CGImage]] = [:]
+    @MainActor private static var cache: [String: [CGImage]] = [:]
 
     @MainActor
-    static func frames(for url: URL) async -> [CGImage] {
-        if let cached = cache[url] { return cached }
-        let frames = await Task.detached(priority: .utility) { await decode(url) }.value
-        cache[url] = frames
+    static func frames(for url: URL, pixelSide: Int) async -> [CGImage] {
+        let key = "\(url.path)@\(pixelSide)"
+        if let cached = cache[key] { return cached }
+        let frames = await Task.detached(priority: .utility) { await decode(url, pixelSide: pixelSide) }.value
+        // A failed decode is not cached, so the next showing tries again.
+        if !frames.isEmpty { cache[key] = frames }
         return frames
     }
 
     /// Every frame but the last, which repeats the first and would stutter the loop.
-    private static func decode(_ url: URL) async -> [CGImage] {
+    private static func decode(_ url: URL, pixelSide: Int) async -> [CGImage] {
         let asset = AVURLAsset(url: url)
         guard let duration = try? await asset.load(.duration).seconds, duration > 0 else { return [] }
         let count = max(Int((duration * framesPerSecond).rounded()) - 1, 1)
         let times = (0..<count).map { CMTime(seconds: Double($0) / framesPerSecond, preferredTimescale: 600) }
 
         let generator = AVAssetImageGenerator(asset: asset)
+        generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: pixelSide, height: pixelSide)
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero

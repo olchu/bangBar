@@ -116,9 +116,17 @@ class HoverPanel: NSPanel {
         )
     }
 
+    private func applyScreenMetrics(of screen: NSScreen) {
+        // Assigned only on change: every assignment re-renders the whole panel, and this runs on every opening.
+        let topSafeInset = PanelLayout.topSafeInset(on: screen)
+        if state.topSafeInset != topSafeInset { state.topSafeInset = topSafeInset }
+        let notchSize = PanelLayout.notchRect(on: screen)?.size ?? .zero
+        if state.notchSize != notchSize { state.notchSize = notchSize }
+    }
+
     private func setupPanel() {
         if let screen = NSScreen.main {
-            state.topSafeInset = PanelLayout.topSafeInset(on: screen)
+            applyScreenMetrics(of: screen)
         }
         isFloatingPanel = true
         // SwiftUI and `animateFrame` draw every transition; AppKit's own fade on ordering in or out made the panel
@@ -529,7 +537,7 @@ class HoverPanel: NSPanel {
             return
         }
 
-        state.topSafeInset = PanelLayout.topSafeInset(on: screen)
+        applyScreenMetrics(of: screen)
         if clipboardHistory.isCollectingImages, state.surface != .terminal, !state.isFileDropActive {
             state.surface = .clipboard
             state.clipboardFilter = .images
@@ -641,7 +649,7 @@ class HoverPanel: NSPanel {
         level = .statusBar
 
         guard let targetScreen = preferredScreen ?? screen ?? NSScreen.main else { return }
-        state.topSafeInset = PanelLayout.topSafeInset(on: targetScreen)
+        applyScreenMetrics(of: targetScreen)
         setFrame(expandedFrame(on: targetScreen), display: false)
         if restoreExpanded {
             slideIn(on: targetScreen)
@@ -754,7 +762,7 @@ class HoverPanel: NSPanel {
 
     private func resizeExpandedPanelForCurrentSettings() {
         guard isVisible, state.isExpanded, !isAnimatingFrame, let screen = screen ?? NSScreen.main else { return }
-        state.topSafeInset = PanelLayout.topSafeInset(on: screen)
+        applyScreenMetrics(of: screen)
         let targetFrame = openFrame(on: screen)
         if frame != targetFrame {
             setFrame(targetFrame, display: true)

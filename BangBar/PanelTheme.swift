@@ -9,6 +9,11 @@ enum PanelMaterial: String, CaseIterable, Identifiable {
 
     var id: Self { self }
 
+    /// Black and graphite hide the notch in a black strip; glass frames it instead (`NotchFrame`, `GlassRim`).
+    var hasNotchStrip: Bool {
+        self != .liquidGlass
+    }
+
     var title: String {
         switch self {
         case .black: "Black"

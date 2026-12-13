@@ -50,10 +50,12 @@ struct PanelContentView: View {
                 false
             }
 
+            // The compact strip lies within the black notch strip, so it skips the material (and Liquid Glass's
+            // backdrop) altogether; a collapsing panel keeps its material while it shrinks.
+            let material = state.isCompact ? PanelMaterial.black : theme.material
+
             ZStack {
-                // The compact strip lies within the black notch strip, so it skips the material (and Liquid Glass's
-                // backdrop) altogether; a collapsing panel keeps its material while it shrinks.
-                PanelBackground(material: state.isCompact ? .black : theme.material, stripHeight: state.topSafeInset)
+                PanelBackground(material: material, stripHeight: state.topSafeInset)
                     .ignoresSafeArea()
 
                 if state.isCompact {
@@ -110,8 +112,13 @@ struct PanelContentView: View {
                         .allowsHitTesting(false)
                 }
 
+                if !material.hasNotchStrip {
+                    GlassRim()
+                        .zIndex(14)
+                }
+
                 if theme.glowingOutline, state.isExpanded {
-                    GlowingOutline(accent: theme.accent, stripHeight: state.topSafeInset)
+                    GlowingOutline(accent: theme.accent, fadeStart: material.hasNotchStrip ? state.topSafeInset : 0)
                         .opacity(state.contentVisible ? 1 : 0)
                         .animation(.easeOut(duration: PanelLayout.contentFadeDuration), value: state.contentVisible)
                         .zIndex(15)
@@ -135,6 +142,7 @@ struct PanelContentView: View {
                         clipboardFilter: $state.clipboardFilter,
                         width: geo.size.width,
                         height: state.topSafeInset,
+                        notchWidth: state.notchSize.width,
                         clipboardHistory: clipboardHistory,
                         fileShelf: fileShelf,
                         onOpenSettings: onOpenSettings
@@ -154,6 +162,14 @@ struct PanelContentView: View {
         .animation(state.isExpanded ? PanelLayout.expansionSpring : PanelLayout.collapseFadeAnimation, value: state.isExpanded)
         .animation(.spring(response: 0.34, dampingFraction: 0.82), value: state.isCompact)
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        .overlay(alignment: .top) {
+            if !theme.material.hasNotchStrip, state.notchSize != .zero {
+                let isShown = state.isExpanded && state.contentVisible
+                NotchFrame(notchSize: state.notchSize)
+                    .opacity(isShown ? 1 : 0)
+                    .animation(.easeOut(duration: PanelLayout.contentFadeDuration), value: isShown)
+            }
+        }
         .onChange(of: !visibleClockWidgets.isEmpty, initial: true) { _, isNeeded in
             panelClock.setRunning(isNeeded)
         }

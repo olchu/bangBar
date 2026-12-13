@@ -247,7 +247,7 @@ A full terminal inside the expanded panel, the third panel-level surface next to
 - The user's login shell (`/bin/zsh` when the configured shell is not executable) starts with `TERM=xterm-256color` and true color in the default folder from Settings (`~` by default; the home directory when the folder no longer exists). Every new tab starts there too, not in the current tab's folder.
 - For zsh, a private `ZDOTDIR` wraps the user's own startup files and adds shell integration: OSC 133 prompt marks, history written after every command, prefix history search on ↑/↓.
 - Font: MesloLGS NF when installed (Powerlevel10k glyphs), otherwise the system monospaced font; 12 pt. Blinking bar cursor in the accent color. Transparent background over the panel black.
-- `⌘C` / `⌘V` / `⌘A` copy, paste and select all; `⇧⌘C` and a labeled **Copy output** button in the top bar next to Settings (accent, like Clear; shown only while there is output to copy; "Copied" with a check mark for a moment) copy the last command's output (found through the prompt marks). An unlabeled icon there went unnoticed, and a button over the terminal's bottom-right corner, as in DropTerm, covered the right-hand prompt. A single click on the input line moves the cursor there; ⌘-hover shows links.
+- `⌘C` / `⌘V` / `⌘A` copy, paste and select all; `⇧⌘C` and a labeled **Copy output** button in the top bar next to Settings (accent, like Clear; shown only while there is output to copy; "Copied" with a check mark for a moment; on a terminal too narrow for the label beside the notch, just its icon) copy the last command's output (found through the prompt marks). An unlabeled icon there went unnoticed, and a button over the terminal's bottom-right corner, as in DropTerm, covered the right-hand prompt. A single click on the input line moves the cursor there; ⌘-hover shows links.
 - The input source switches to English while the terminal has focus and is restored when it closes.
 - When the shell exits (`exit`, `Ctrl+D`), the terminal surface closes and the next opening starts a new shell.
 - On quit and on session close the foreground process group and the shell receive `SIGHUP`, like Terminal.app, so programs started in the terminal do not outlive it.
@@ -323,9 +323,8 @@ A full terminal inside the expanded panel, the third panel-level surface next to
   - displays a left-aligned looping `man.mp4` illustration at 55×55;
   - text block to the right is centered in the remaining space;
   - text is `No plans` and `walking free`;
-  - MP4 playback uses `AVQueuePlayer` + `AVPlayerLooper`, muted, with no controls;
-  - playback uses a video-only composition and trims the final frame to reduce visible loop hesitation;
-  - when "Tint walking figure" is enabled in settings, `.colorMultiply(accentColor)` is applied to the video view.
+  - `MaskedLoopAnimation` decodes `man.mp4` once into frames at twice the shown size, with the black made transparent (the grey figure keeps its brightness), and Core Animation cycles them; no player runs, and the last frame, which repeats the first, is dropped so the loop does not stutter;
+  - when "Tint walking figure" is enabled in settings, `.colorMultiply(accentColor)` is applied to the animation.
 
 ### NowPlayingWidget
 
@@ -1573,7 +1572,7 @@ From a comparison with NotchNook, Alcove, Boring Notch, DynamicLake, Atoll, MewN
 
 **Status:** ✅ Phase 1 implemented (December 2026): steps 1 and 2 below. Phase 2 (the Island shape) and the other directions are still open.
 
-**The constraint behind every theme:** the hardware notch is always black. A panel around it in any other color or material makes the notch read as a hole in the panel. That is why NotchNook and Alcove default to black, and why glass themes elsewhere (NotchNook Pro, DynamicLake) keep the strip at the notch black and blend into the material below it. Every non-black theme here does the same: the top strip (`PanelState.topSafeInset`) stays black and the material starts under it with a short gradient.
+**The constraint behind every theme:** the hardware notch is always black. A panel around it in any other color or material makes the notch read as a hole in the panel. That is why NotchNook and Alcove default to black, and why glass themes elsewhere (NotchNook Pro, DynamicLake) keep the strip at the notch black and blend into the material below it. Black and graphite do the same: the top strip (`PanelState.topSafeInset`) stays black and the material starts under it with a scrim fade. Liquid Glass takes the other way out (December 13, 2026): no strip at all, and a thin light line around the notch (`NotchFrame`) so the housing reads as framed rather than as a hole (`PanelMaterial.hasNotchStrip`).
 
 **Today:** one look, pure sRGB black (`PanelContentView.panelBlack`, `Color.black` in `NotchNotice` and `PanelTopBar`) and one accent color read directly through `@AppStorage(accentColorHex)` in 23 files.
 
@@ -1583,7 +1582,7 @@ From a comparison with NotchNook, Alcove, Boring Notch, DynamicLake, Atoll, MewN
 
 1. **Background material.**
    - Black: today's look, stays the default.
-   - Liquid Glass: `glassEffect` (available on the macOS 26.4 minimum) under a black notch strip.
+   - Liquid Glass: `glassEffect` (available on the macOS 26.4 minimum), with the notch framed instead of hidden.
    - Graphite: a dark grey with a faint grain, softer than pure black.
    - Frosted: classic `NSVisualEffectView` blur, without Liquid Glass.
 2. **Accent from the artwork.** An accent mode that follows the playing track: the dominant color of the artwork tints the playback bars, progress, page dots and indicators. The artwork is already downsampled on load, so finding its color is cheap. Falls back to the fixed accent when nothing plays or the color is too dark or grey to read. The most visible feature of Alcove and NotchNook.
@@ -1615,10 +1614,11 @@ From a comparison with NotchNook, Alcove, Boring Notch, DynamicLake, Atoll, MewN
 - `PanelTheme` gains `material` (`PanelMaterial`: black, Liquid Glass, graphite) and `glowingOutline`. Settings › Appearance stores them as `panelMaterial` (default black) and `panelGlowingOutline` (default off); `PanelThemeService` publishes them with the accent.
 - **Materials**, drawn under the panel's content inside `NotchPanelShape`, also while it collapses; the compact strip draws plain black, which also spares it Liquid Glass's backdrop:
   - Black: today's pure black.
-  - Liquid Glass: SwiftUI `glassEffect(.regular)` with black at 0.45 over it. Tried on a transparent `NSPanel` over the desktop: plain glass is too light for widgets made for a dark surface, a black glass tint (`.tint`) lightens instead of darkening, and the classic HUD blur is light grey; glass under black 0.45 stays dark and readable while the desktop shows through.
+  - Liquid Glass: SwiftUI `glassEffect(.regular)` drawn in `NotchPanelShape` itself, over a black fill at 0.45 in the same shape. Tried on a transparent `NSPanel` over the desktop: plain glass is too light for widgets made for a dark surface, a black glass tint (`.tint`) lightens instead of darkening, and the classic HUD blur is light grey. Black under the glass keeps it dark without dimming the system's own edge highlights, which a black layer over it did; glass drawn as a rectangle and clipped to the shape lost those highlights altogether. On top, `GlassRim`: a 1 pt white hairline along the sides and bottom, 35 % at the top to 18 % at the bottom, so the rim reads like the Dock's.
   - Graphite: a dark grey (`#161618`).
-  - The notch strip (`PanelState.topSafeInset`) stays black in every material and blends into the material over 40 pt below it along a scrim curve (a linear fade reads as a hard band at both ends). On Liquid Glass, where the dark band shows most, there is no solid part: one scrim fade runs from the top edge over the strip height plus 34 pt (the user's choice, December 13, 2026; the notch's outline may show faintly at its lower edge). The compact strip and the notch notices are within that strip and stay black.
-- **Glowing outline**: the panel's sides and bottom (`NotchPanelShape` without its top edge) stroked in the accent, with wider, fainter strokes stacked under it for the glow (not a blur, which would redraw on every frame of the panel's spring), all inside the panel's clip; it fades in under the notch strip, so no line runs along the top of the screen. Expanded panel only.
+  - On black and graphite the notch strip (`PanelState.topSafeInset`) stays black and blends into the material over 40 pt below it along a scrim curve (a linear fade reads as a hard band at both ends). Liquid Glass has no strip: tried that day were a 14 pt linear fade, a 40 pt scrim, a strip cut to the notch's height with a 24 pt fade, one long fade from the top edge (the notch's outline showed through) and a hard black strip; all read as a dark band over glass. Instead `NotchFrame` traces the notch 1 pt outside it, white at 0.32: concave 6 pt flares at the top, straight sides, 10 pt bottom corners (macOS does not report the housing's radii; matched by eye). It is drawn outside the panel's scale effect, in the notch's real size (`PanelState.notchSize`, set with the top inset by `HoverPanel.applyScreenMetrics`), and fades in once the panel is open; inside the scaled panel it grew with the spring and ended up behind the notch.
+  - The compact strip draws plain black whatever the material (it lies within the notch strip, and it spares the strip Liquid Glass's backdrop); the notch notices are black too.
+- **Glowing outline**: the panel's sides and bottom (`NotchPanelShape` without its top edge) stroked in the accent, with wider, fainter strokes stacked under it for the glow (not a blur, which would redraw on every frame of the panel's spring), all inside the panel's clip; it fades in over 14 pt from under the notch strip (from the top on glass), so no line runs along the top of the screen. Expanded panel only.
 - **Scroll fades**: the Day Plans and Habits lists fade their rows out with a mask instead of painting black over them, so the fade works on any material.
 - **Presets** in Settings › Appearance › Theme, each a thumbnail (a small notch panel in its material, accent and outline) that sets all four values at once: Midnight (black, red, no outline; today's look), Ocean (Liquid Glass, teal `#2EC4B6`), Neon (black, violet `#B14EFF`, outline), Monochrome (graphite, light grey `#D1D1D6`), Artwork (black, outline, accent from the artwork; it keeps the user's own accent as the fallback for when nothing plays, so it sets three values, not four). The thumbnail of the preset matching the current values is selected; after changing a single value none is, and the four controls below show the custom choice: Material (segmented), Glowing outline, Accent color, Accent from artwork.
 
@@ -1626,7 +1626,7 @@ From a comparison with NotchNook, Alcove, Boring Notch, DynamicLake, Atoll, MewN
 
 **Phase 2:** the Island shape, together with Dynamic Island support once a machine with it is available to measure.
 
-**Not included:** light themes. A light panel under a black notch fails the constraint above, and the notch notices and widgets are designed for a dark surface.
+**Not included:** light themes. The widgets and the notch notices are designed for a dark surface; framing the notch, as glass does, would answer the notch problem but not that one.
 
 ## Potential Widget Backlog
 

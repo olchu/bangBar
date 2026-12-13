@@ -9,6 +9,7 @@ struct PanelTopBar: View {
     @Binding var clipboardFilter: ClipboardHistoryFilter
     let width: CGFloat
     let height: CGFloat
+    let notchWidth: CGFloat
     /// Not observed: only the clipboard controls below read it, and only while the history is shown.
     let clipboardHistory: ClipboardHistoryService
     let fileShelf: FileShelfService
@@ -26,7 +27,7 @@ struct PanelTopBar: View {
 
     var body: some View {
         let leftZoneWidth = max(
-            (width - PanelLayout.notchWidth(on: NSScreen.main)) / 2 - 8,
+            (width - notchWidth) / 2 - 8,
             20
         )
 
@@ -41,36 +42,44 @@ struct PanelTopBar: View {
                 clipboardControls(leftZoneWidth: leftZoneWidth)
             }
 
-            HStack(spacing: 10) {
-                if surface == .fileShelf {
-                    FileShelfClearButton(service: fileShelf, accentColor: accentColor)
-                        .transition(.opacity)
-                } else if showsClipboardHistory {
-                    ClipboardClearButton(service: clipboardHistory, accentColor: accentColor)
-                        .transition(.opacity)
-                }
-
-                if surface != .terminal {
-                    fileShelfToggleButton
-                }
-
-                if surface == .terminal {
-                    TerminalCopyOutputButton(service: terminal, accentColor: accentColor)
-                }
-
-                PanelTopBarButton(systemImage: "gearshape", help: "Settings", action: onOpenSettings)
-
-                if surface == .terminal {
-                    PanelTopBarButton(systemImage: "xmark", help: "Close terminal", action: onCloseTerminal)
-                        .transition(.opacity)
-                }
+            // On a narrow terminal the labeled Copy output would run under the notch; its icon takes less room.
+            ViewThatFits(in: .horizontal) {
+                trailingButtons(labelsCopyOutput: true)
+                trailingButtons(labelsCopyOutput: false)
+                    .fixedSize(horizontal: true, vertical: false)
             }
-            .padding(.horizontal, PanelLayout.topBarHorizontalPadding)
+            .padding(.trailing, PanelLayout.topBarHorizontalPadding)
+            .frame(width: leftZoneWidth, alignment: .trailing)
             .frame(maxWidth: .infinity, alignment: .trailing)
         }
         .frame(width: width, alignment: .center)
         .frame(height: height)
         .contentShape(.rect)
+    }
+
+    private func trailingButtons(labelsCopyOutput: Bool) -> some View {
+        HStack(spacing: 10) {
+            if surface == .fileShelf {
+                FileShelfClearButton(service: fileShelf, accentColor: accentColor)
+                    .transition(.opacity)
+            } else if showsClipboardHistory {
+                ClipboardClearButton(service: clipboardHistory, accentColor: accentColor)
+                    .transition(.opacity)
+            } else if surface == .terminal {
+                TerminalCopyOutputButton(service: terminal, accentColor: accentColor, showsTitle: labelsCopyOutput)
+            }
+
+            if surface != .terminal {
+                fileShelfToggleButton
+            }
+
+            PanelTopBarButton(systemImage: "gearshape", help: "Settings", action: onOpenSettings)
+
+            if surface == .terminal {
+                PanelTopBarButton(systemImage: "xmark", help: "Close terminal", action: onCloseTerminal)
+                    .transition(.opacity)
+            }
+        }
     }
 
     @ViewBuilder
