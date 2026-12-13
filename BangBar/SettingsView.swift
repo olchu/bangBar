@@ -53,6 +53,7 @@ struct SettingsView: View {
     @AppStorage(BangBarSettings.Key.agentStatusEnabled) private var agentStatusEnabled = false
     @State private var agentStatusSources = ""
     @AppStorage(BangBarSettings.Key.panelActivationThreshold) private var panelActivationThreshold = 0
+    @AppStorage(BangBarSettings.Key.panelDisplay) private var panelDisplay = PanelDisplay.pointer
     @AppStorage(BangBarSettings.Key.liveActivityPowerEnabled) private var liveActivityPowerEnabled = true
     @AppStorage(BangBarSettings.Key.liveActivityAudioEnabled) private var liveActivityAudioEnabled = true
     @AppStorage(BangBarSettings.Key.liveActivityVolumeEnabled) private var liveActivityVolumeEnabled = true
@@ -212,6 +213,16 @@ struct SettingsView: View {
                                 range: -20...40,
                                 unit: "px",
                                 resetValue: 0,
+                                accentColor: accentColor
+                            )
+                            SettingsDivider()
+                            SettingsSegmentedRow(
+                                title: "Display",
+                                selection: $panelDisplay,
+                                options: PanelDisplay.allCases,
+                                label: \.title,
+                                subtitle: panelDisplay.summary,
+                                width: 300,
                                 accentColor: accentColor
                             )
                         }
@@ -2438,14 +2449,19 @@ struct SettingsSegmentedRow<Value: Hashable>: View {
     @Binding var selection: Value
     let options: [Value]
     let label: (Value) -> String
+    var subtitle: String?
     var width: CGFloat = 230
     let accentColor: Color
 
     var body: some View {
         HStack(spacing: 16) {
-            Text(title)
-                .font(SettingsTheme.rowFont)
-                .foregroundStyle(SettingsTheme.primaryText)
+            if let subtitle {
+                SettingsRowLabel(title: title, subtitle: subtitle)
+            } else {
+                Text(title)
+                    .font(SettingsTheme.rowFont)
+                    .foregroundStyle(SettingsTheme.primaryText)
+            }
 
             Spacer()
 
@@ -2460,7 +2476,8 @@ struct SettingsSegmentedRow<Value: Hashable>: View {
             .tint(accentColor)
             .environment(\.colorScheme, .dark)
         }
-        .frame(height: 56)
+        .frame(minHeight: 56)
+        .padding(.vertical, subtitle == nil ? 0 : 14)
     }
 }
 

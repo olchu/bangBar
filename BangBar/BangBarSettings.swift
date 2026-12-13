@@ -268,6 +268,7 @@ enum BangBarSettings {
         static let agentStatusEnabled = "agentStatusEnabled"
         static let tintWalkingMan = "tintWalkingMan"
         static let panelActivationThreshold = "panelActivationThreshold"
+        static let panelDisplay = "panelDisplay"
         static let liveActivityPowerEnabled = "liveActivityPowerEnabled"
         static let liveActivityAudioEnabled = "liveActivityAudioEnabled"
         static let liveActivityVolumeEnabled = "liveActivityVolumeEnabled"
@@ -358,6 +359,7 @@ enum BangBarSettings {
             Key.agentStatusEnabled: false,
             Key.tintWalkingMan: true,
             Key.panelActivationThreshold: 0,
+            Key.panelDisplay: PanelDisplay.pointer.rawValue,
             Key.liveActivityPowerEnabled: true,
             Key.liveActivityAudioEnabled: true,
             Key.liveActivityVolumeEnabled: true,
@@ -527,6 +529,10 @@ enum BangBarSettings {
         CGFloat(UserDefaults.standard.integer(forKey: Key.panelActivationThreshold))
     }
 
+    static var panelDisplay: PanelDisplay {
+        UserDefaults.standard.string(forKey: Key.panelDisplay).flatMap(PanelDisplay.init(rawValue:)) ?? .pointer
+    }
+
     static var clipboardStorageLimitMB: Int {
         UserDefaults.standard.object(forKey: Key.clipboardStorageLimitMB) as? Int ?? 100
     }
@@ -571,6 +577,10 @@ extension UserDefaults {
 
     @objc dynamic var panelGlowingOutline: Bool {
         bool(forKey: BangBarSettings.Key.panelGlowingOutline)
+    }
+
+    @objc dynamic var panelDisplay: String? {
+        string(forKey: BangBarSettings.Key.panelDisplay)
     }
 
     @objc dynamic var agentStatusEnabled: Bool {

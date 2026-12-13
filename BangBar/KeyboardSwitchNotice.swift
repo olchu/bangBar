@@ -22,7 +22,7 @@ final class KeyboardSwitchNoticeController {
                 guard let self, self.generation == request else { return }
                 let contentWidth = NotchNoticeGeometry.contentWidth(original: original, replacement: replacement)
                 let geometry = NotchNoticeGeometry(caret: caret, contentWidth: contentWidth)
-                    ?? NSScreen.main.map { NotchNoticeGeometry(screen: $0, contentWidth: contentWidth) }
+                    ?? NSScreen.forPanel().map { NotchNoticeGeometry(screen: $0, contentWidth: contentWidth) }
                 guard let geometry else { return }
                 self.center.present(.layoutSwitch(original: original, replacement: replacement, geometry: geometry))
             }

@@ -55,8 +55,7 @@ class HoverPanel: NSPanel {
     /// The compact strip's frame while it is shown, so a notice beside the notch can grow out of it.
     /// The settled frame rather than `frame`, which mid-animation is still the expanded panel or the notch.
     var compactPanelFrame: NSRect? {
-        guard isVisible, state.isCompact, !state.isExpanded, !isHiding, let screen = screen ?? NSScreen.main
-        else { return nil }
+        guard isCompactStripShown, let screen = currentScreen else { return nil }
         return compactFrame(on: screen)
     }
 
@@ -181,7 +180,7 @@ class HoverPanel: NSPanel {
                 && !self.state.isCompact
                 && self.state.surface == .widgets
                 && !self.isAnimatingFrame
-                && !PanelLayout.fittedWidgets(forPage: 1, on: self.screen ?? NSScreen.main).isEmpty
+                && !PanelLayout.fittedWidgets(forPage: 1, on: self.currentScreen).isEmpty
         }
         hostingView.onPageSwipeNext = { [weak self] in
             self?.handlePageSwipe(isNext: true)
@@ -255,6 +254,21 @@ class HoverPanel: NSPanel {
             .receive(on: RunLoop.main)
             .sink { [weak self] _ in
                 self?.resizeExpandedPanelForCurrentSettings()
+            }
+            .store(in: &cancellables)
+
+        // An activated app's windows come forward a moment after the notification; a run of switches moves once.
+        let appActivation = NSWorkspace.shared.notificationCenter
+            .publisher(for: NSWorkspace.didActivateApplicationNotification)
+            .debounce(for: .milliseconds(150), scheduler: RunLoop.main)
+            .map { _ in () }
+        UserDefaults.standard.publisher(for: \.panelDisplay)
+            .dropFirst()
+            .receive(on: RunLoop.main)
+            .map { _ in () }
+            .merge(with: appActivation)
+            .sink { [weak self] in
+                self?.moveCompactStripToPreferredDisplay()
             }
             .store(in: &cancellables)
     }
@@ -349,7 +363,7 @@ class HoverPanel: NSPanel {
     }
 
     private func showTerminal() {
-        guard canSwitchSurfaceInPlace, state.surface != .terminal, let screen = screen ?? NSScreen.main else { return }
+        guard canSwitchSurfaceInPlace, state.surface != .terminal, let screen = currentScreen else { return }
 
         TooltipManager.shared.hide()
         withAnimation(.easeOut(duration: 0.12)) {
@@ -402,7 +416,7 @@ class HoverPanel: NSPanel {
             }
             self.onAwaitsHoverExit?()
             guard self.isVisible, !self.isHiding, self.state.isExpanded,
-                  let screen = self.screen ?? NSScreen.main else { return }
+                  let screen = self.currentScreen else { return }
             self.animateFrame(to: self.expandedFrame(on: screen, page: self.state.currentPage), duration: 0.24)
         }
         relinquishKeyFocus()
@@ -453,7 +467,7 @@ class HoverPanel: NSPanel {
     /// The panel follows the selected tab's rows in use, between one row and the maximum height.
     private func fitTerminalToContent() {
         guard state.surface == .terminal, isVisible, !isHiding, !terminalContainer.isHidden,
-              let screen = screen ?? NSScreen.main else { return }
+              let screen = currentScreen else { return }
         let target = terminalFrame(on: screen)
         // Always restarts toward the latest target: comparing with `frame` alone would miss an animation
         // still heading for an older height.
@@ -494,7 +508,7 @@ class HoverPanel: NSPanel {
     }
 
     private func advancePage(by delta: Int) {
-        guard !isAnimatingFrame, let screen = screen ?? NSScreen.main else { return }
+        guard !isAnimatingFrame, let screen = currentScreen else { return }
         let pageCount = PanelLayout.fittedWidgets(forPage: 1, on: screen).isEmpty ? 1 : 2
         let newPage = state.currentPage + delta
         guard newPage >= 0, newPage < pageCount else { return }
@@ -545,7 +559,7 @@ class HoverPanel: NSPanel {
         state.compactIndicatorRevealAllowed = true
         state.compactArtworkRevealAnimated = true
 
-        guard let screen = preferredScreen ?? screen ?? NSScreen.main else {
+        guard let screen = preferredScreen ?? currentScreen else {
             logger.error("Cannot show panel because no screen is available")
             return
         }
@@ -555,13 +569,15 @@ class HoverPanel: NSPanel {
             state.surface = .clipboard
             state.clipboardFilter = .images
         }
-        let wasCompact = state.isCompact
+        // A strip on another display grows out of this one's notch as from hidden, rather than sliding across.
+        let changesDisplay = isVisible && self.screen != screen
+        let wasCompact = state.isCompact && !changesDisplay
         // The artwork hero flies into the now-playing widget, which the terminal covers.
         let wasNowPlayingCompact = state.compactContent == .nowPlaying && state.surface != .terminal
         let targetFrame = openFrame(on: screen)
         hideTerminalSurface()
 
-        if !isVisible {
+        if !isVisible || changesDisplay {
             state.isExpanded = false
             state.isCompact = false
             state.contentVisible = false
@@ -661,7 +677,7 @@ class HoverPanel: NSPanel {
         state.compactIndicatorRevealAllowed = true
         level = .statusBar
 
-        guard let targetScreen = preferredScreen ?? screen ?? NSScreen.main else { return }
+        guard let targetScreen = preferredScreen ?? currentScreen else { return }
         applyScreenMetrics(of: targetScreen)
         setFrame(expandedFrame(on: targetScreen), display: false)
         if restoreExpanded {
@@ -734,7 +750,7 @@ class HoverPanel: NSPanel {
         // The reverse of opening: the black shape shrinks toward the notch (PanelContentView's collapse
         // animation) in a frame that stays put, so the window does not shrink underneath it as well. Meanwhile
         // the invisible rest of the window lets clicks through.
-        state.collapsedScale = collapsedScale(on: screen ?? NSScreen.main)
+        state.collapsedScale = collapsedScale(on: currentScreen)
         state.isExpanded = false
         state.isCompact = false
         state.artworkHeroProgress = nil
@@ -743,7 +759,7 @@ class HoverPanel: NSPanel {
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.transitionID == transition else { return }
             if self.isHiding {
-                let screen = self.screen ?? NSScreen.main
+                let screen = self.currentScreen
                 self.orderOut(nil)
                 self.isHiding = false
                 // The hover trigger zone on displays without a notch is as wide as the hidden window.
@@ -774,7 +790,7 @@ class HoverPanel: NSPanel {
     }
 
     private func resizeExpandedPanelForCurrentSettings() {
-        guard isVisible, state.isExpanded, !isAnimatingFrame, let screen = screen ?? NSScreen.main else { return }
+        guard isVisible, state.isExpanded, !isAnimatingFrame, let screen = currentScreen else { return }
         applyScreenMetrics(of: screen)
         let targetFrame = openFrame(on: screen)
         if frame != targetFrame {
@@ -784,6 +800,29 @@ class HoverPanel: NSPanel {
         if !terminalContainer.isHidden {
             layoutTerminalContainer()
         }
+    }
+
+    /// The window's display, or while it is hidden the one the Display setting points at.
+    private var currentScreen: NSScreen? {
+        screen ?? .forPanel()
+    }
+
+    private var isCompactStripShown: Bool {
+        isVisible && state.isCompact && !state.isExpanded && !isHiding
+    }
+
+    /// The frontmost app or the setting changed; `enterCompactMode` moves the strip if it belongs elsewhere now.
+    private func moveCompactStripToPreferredDisplay() {
+        guard isCompactStripShown else { return }
+        // Waits rather than drops the move: mid-animation it would be lost until the next app switch, and a notice
+        // beside the strip would be left behind on the old display with the strip's content still covered.
+        guard !isAnimatingFrame, !state.compactContentCovered else {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                self?.moveCompactStripToPreferredDisplay()
+            }
+            return
+        }
+        enterCompactMode()
     }
 
     private func compactFrame(on screen: NSScreen) -> NSRect {
@@ -810,7 +849,10 @@ class HoverPanel: NSPanel {
             .nowPlaying
         }
 
-        if isVisible, state.isCompact, !state.isExpanded, !isHiding {
+        guard let screen = NSScreen.forPanel(panelFrame: frame) else { return }
+        // From another display the strip grows out of this one's notch, rather than sliding across.
+        let changesDisplay = isVisible && self.screen != screen
+        if isCompactStripShown, !changesDisplay {
             state.compactContent = nextCompactContent
             return
         }
@@ -822,10 +864,9 @@ class HoverPanel: NSPanel {
         let transition = transitionID
         isHiding = false
 
-        guard let screen = screen ?? NSScreen.main else { return }
         let targetFrame = compactFrame(on: screen)
 
-        if !isVisible || isCollapsing {
+        if !isVisible || isCollapsing || changesDisplay {
             frameAnimationTimer?.invalidate()
             frameAnimationTimer = nil
             let startFrame = concealedCompactFrame(on: screen)
@@ -901,7 +942,7 @@ class HoverPanel: NSPanel {
             }
             if !isVisible || isHiding {
                 enterCompactMode()
-            } else if state.isCompact, let screen = screen ?? NSScreen.main, !isAnimatingFrame {
+            } else if state.isCompact, let screen = currentScreen, !isAnimatingFrame {
                 animateFrame(to: compactFrame(on: screen), duration: 0.18)
             }
         } else if state.isCompact {
@@ -915,7 +956,7 @@ class HoverPanel: NSPanel {
         let transition = transitionID
         isHiding = true
 
-        guard let screen = screen ?? NSScreen.main else {
+        guard let screen = currentScreen else {
             orderOut(nil)
             isHiding = false
             updateStateWithoutAnimation {

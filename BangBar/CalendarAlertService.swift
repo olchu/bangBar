@@ -282,7 +282,7 @@ final class CalendarAlertService {
     private func present(_ event: CalendarAlertEvent) {
         dismissAlert()
 
-        guard let screen = NSScreen.main else { return }
+        guard let screen = NSScreen.forPanel() else { return }
         let content = CalendarAlertView(
             event: event,
             onDismiss: { [weak self] in self?.dismissAlert() },

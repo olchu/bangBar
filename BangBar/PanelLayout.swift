@@ -253,6 +253,56 @@ extension NSScreen {
     static func containing(_ point: NSPoint) -> NSScreen? {
         screens.first { NSMouseInRect(point, $0.frame, false) } ?? main
     }
+
+    var displayID: CGDirectDisplayID? {
+        (deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value
+    }
+
+    var isBuiltIn: Bool {
+        displayID.map { CGDisplayIsBuiltin($0) != 0 } ?? false
+    }
+
+    /// The display Settings › General › Display points at, for what appears by itself: the compact strip (which
+    /// passes the panel's frame while it is on screen), notices, the terminal shortcut.
+    static func forPanel(_ mode: PanelDisplay = BangBarSettings.panelDisplay, panelFrame: NSRect? = nil) -> NSScreen? {
+        let screens = screens
+        let displays = PanelDisplayChoice.Displays(
+            frames: screens.map(\.frame),
+            builtInIndex: mode == .builtIn ? screens.firstIndex(where: \.isBuiltIn) : nil,
+            pointer: NSEvent.mouseLocation,
+            activeWindow: mode == .activeWindow ? frontmostWindowFrame() : nil,
+            panel: panelFrame
+        )
+        return PanelDisplayChoice.index(for: mode, in: displays).map { screens[$0] }
+    }
+
+    /// Runs on every mouse move, so the screens are only looked at with Built-in.
+    var allowsPanelHover: Bool {
+        let mode = BangBarSettings.panelDisplay
+        guard mode == .builtIn else { return true }
+        let screens = NSScreen.screens
+        guard let index = screens.firstIndex(of: self) else { return false }
+        return PanelDisplayChoice.allowsHover(onDisplay: index, mode: mode, builtInIndex: screens.firstIndex(where: \.isBuiltIn))
+    }
+
+    /// The frontmost app's front window, in Cocoa coordinates. Window bounds need no Screen Recording permission;
+    /// only titles would.
+    private static func frontmostWindowFrame() -> NSRect? {
+        guard let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as NSArray?,
+              let primaryHeight = screens.first?.frame.height else { return nil }
+        // Front to back, so the first normal-layer window of the app is its front one; each is bridged only when reached.
+        for case let window as [String: Any] in windows
+        where window[kCGWindowOwnerPID as String] as? pid_t == pid && window[kCGWindowLayer as String] as? Int == 0 {
+            // Some apps keep invisible or tiny helper windows in front of their real one.
+            guard (window[kCGWindowAlpha as String] as? Double ?? 1) > 0,
+                  let bounds = window[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds as CFDictionary),
+                  rect.width >= 50, rect.height >= 50 else { continue }
+            return NSRect(x: rect.minX, y: primaryHeight - rect.maxY, width: rect.width, height: rect.height)
+        }
+        return nil
+    }
 }
 
 extension View {

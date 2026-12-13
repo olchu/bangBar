@@ -207,10 +207,20 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         compactExpansionGraceUntil = .distantPast
         startMouseTracking()
         if isSpaceChange {
-            hoverPanel?.handleActiveSpaceChange(on: screenContainingMouse())
+            hoverPanel?.handleActiveSpaceChange(on: recoveryScreen())
         } else {
-            hoverPanel?.recoverAfterSystemTransition(on: screenContainingMouse())
+            hoverPanel?.recoverAfterSystemTransition(on: recoveryScreen())
         }
+    }
+
+    /// A panel on screen comes back where it is: an open panel sits on the display that was hovered, which with
+    /// Active window need not be the frontmost window's. A hidden one follows the setting, with Pointer from where
+    /// the panel last was.
+    private func recoveryScreen() -> NSScreen? {
+        if let panel = hoverPanel, panel.isVisible, let screen = panel.screen {
+            return screen
+        }
+        return .forPanel(panelFrame: hoverPanel?.frame)
     }
 
     func handleMouseMove(_ event: NSEvent) {
@@ -234,7 +244,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func isPointerNearPanel() -> Bool {
-        guard let screen = screenContainingMouse() else { return false }
+        guard let screen = screenContainingMouse(), screen.allowsPanelHover else { return false }
         return fileDropZone(on: screen).contains(NSEvent.mouseLocation)
     }
 
@@ -276,7 +286,9 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         let stableTriggerZone = triggerZone.insetBy(dx: -10, dy: -6)
         let isCompactMode = hoverPanel?.isCompactMode == true
         let panelIsOnMouseScreen = hoverPanel?.frame.intersects(screenFrame) == true
-        let shouldOpenPanel = if fileDrag.isDraggingFiles && fileDropZone(on: screen).contains(mouseLocation) {
+        let shouldOpenPanel = if !screen.allowsPanelHover {
+            false
+        } else if fileDrag.isDraggingFiles && fileDropZone(on: screen).contains(mouseLocation) {
             true
         } else if isCompactMode && panelIsOnMouseScreen {
             hoverPanel?.containsCompactHoverPoint(
@@ -329,7 +341,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         ) { [weak self] in
             guard let self, let panel = self.hoverPanel else { return }
             self.healthMonitor.checkpoint("terminal-hotkey")
-            panel.toggleTerminal(on: self.screenContainingMouse())
+            // An open panel switches to the terminal where it is, rather than jumping to the Display setting's display.
+            panel.toggleTerminal(on: panel.isExpandedMode ? nil : .forPanel())
         }
         if terminalHotKey == nil, keyCode >= 0 {
             logger.error("Terminal shortcut could not be registered")
@@ -341,7 +354,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func showPanel() {
         logger.info("Opening panel from status menu")
         healthMonitor.checkpoint("panel-open-menu")
-        hoverPanel?.slideIn(on: screenContainingMouse())
+        hoverPanel?.slideIn(on: .forPanel())
         pollHoverForAWhile()
     }
 
@@ -451,16 +464,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     private func primarySettingsScreen() -> NSScreen? {
-        let mainDisplayID = CGMainDisplayID()
-        return NSScreen.screens.first { screen in
-            guard
-                let screenNumber = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber
-            else {
-                return false
-            }
-
-            return screenNumber.uint32Value == mainDisplayID
-        }
+        NSScreen.screens.first { $0.displayID == CGMainDisplayID() }
     }
 
     private func updateVisualEffectViews(in view: NSView) {

@@ -1543,7 +1543,18 @@ From a comparison with NotchNook, Alcove, Boring Notch, DynamicLake, Atoll, MewN
 
 ### Multiple displays
 
-- A setting to show the panel on the display with the pointer or the active window, not only the built-in one (Boring Notch 2.8 added "follow the active display").
+**Status:** ✅ Implemented (December 2026). Boring Notch 2.8 added "follow the active display".
+
+**Setting:** Settings › General › Interaction › **Display** (`panelDisplay`), a segmented picker with a line under it explaining the choice. It only matters with more than one display.
+- **Pointer** (default, the behavior before the setting): hovering the top of any display opens the panel there (the notch on the built-in display, a menu-bar-high strip as wide as the panel elsewhere). The compact strip stays on the display where the panel was last open; notices appear on the display with the pointer.
+- **Active window**: hovering works the same; the compact strip and notices follow the display with the frontmost app's front window. When another app becomes active, the strip moves after 0.15 s (its windows come forward a moment after the notification). A window dragged to another display without switching apps is noticed the next time the strip appears or an app is activated.
+- **Built-in**: the panel, the compact strip and notices stay on the built-in display; hovering or dragging files to the top of another display does nothing. With the lid closed there is no built-in display, and the primary display stands in.
+
+**Choosing the display:** `PanelDisplayChoice.index(for:in:)` works on plain display frames (the pointer's display; the display holding the largest part of the active window, else the pointer's; the built-in display; the primary one as the fallback), so it is tested with simulated displays (`scripts/test_panel_display.sh`). `NSScreen.forPanel()` feeds it the real screens. The built-in display is found with `CGDisplayIsBuiltin`; the frontmost window's frame comes from `CGWindowListCopyWindowInfo` (bounds need no Screen Recording permission, only titles would), read only with Active window and only when something is about to appear, never on mouse moves.
+
+**Used by:** the compact strip, notch notices, the calendar alert, the terminal shortcut (an open panel switches to the terminal where it is), the menu's Show Panel, and restoring a hidden panel after sleep or a display change (a panel on screen is restored on its own display). Hover activation always uses the display under the pointer, gated by the Built-in setting. Changing the setting moves a visible compact strip at once, or once its animation or a notice beside it ends; a strip changing displays, or opened by hovering another display, grows out of the new display's notch instead of sliding across.
+
+**Testing without a second display:** the unit test above; a virtual display from BetterDisplay or Sidecar with an iPad exercises the real path.
 
 ### AI agent status in the notch
 

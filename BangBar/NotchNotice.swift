@@ -244,13 +244,9 @@ final class NotchNoticeCenter {
             content = StripNotice(volume: level, isMuted: isMuted)
         }
         let strip = compactPanelFrame()
-        guard let screen = strip.flatMap({ NSScreen.containing(NSPoint(x: $0.midX, y: $0.midY)) }) ?? Self.notchScreen
+        guard let screen = strip.flatMap({ NSScreen.containing(NSPoint(x: $0.midX, y: $0.midY)) }) ?? NSScreen.forPanel()
         else { return nil }
         return .beside(NotchStripGeometry(screen: screen, strip: strip, sideContentWidth: content.sideContentWidth), content)
-    }
-
-    private static var notchScreen: NSScreen? {
-        NSScreen.screens.first { PanelLayout.notchRect(on: $0) != nil } ?? NSScreen.main
     }
 
     private func makeWindow() -> NSPanel {
