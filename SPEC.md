@@ -452,13 +452,13 @@ When the playing app is a scriptable browser, Now Playing shows the playing page
 16. ✅ Keyboard Layout Switcher, Phase 2 (automatic conversion).
 17. ⬜ Work through the Refactoring Backlog (P1 items first) — see "Refactoring Backlog" below.
 18. ✅ Now Playing shows audio from browsers and media players — see "Audio From Other Apps".
-19. 🚧 File Shelf with AirDrop — in progress (December 2026). See "FileShelf" below.
+19. ✅ File Shelf with AirDrop and the converter (December 2026). See "FileShelf" below.
 20. ⬜ The rest of the competitive roadmap — see "Competitive Roadmap (December 2026)" below.
 21. ✅ Panel themes, phase 1 — see "Panel Themes" below. Phase 2 waits for the Dynamic Island hardware.
 
 ### FileShelf
 
-**Status:** 🚧 In progress (December 2026). Most notch apps have it (7 of 9 compared), so it is the biggest gap against them.
+**Status:** ✅ Implemented (December 2026). Most notch apps have it (7 of 9 compared), so it was the biggest gap against them.
 
 **Goal:** a temporary place for files at the notch. Drag a file onto the notch to keep it there or to send it with AirDrop; take it back later by dragging it into another app or Finder.
 
@@ -487,7 +487,7 @@ When the playing app is a scriptable browser, Now Playing shows the playing page
 
 #### Converter
 
-**Status:** 🚧 In progress (December 2026). NotchNook Pro and DynamicLake have file conversion.
+**Status:** ✅ Implemented (December 2026). NotchNook Pro and DynamicLake have file conversion.
 
 **Where:** part of the file shelf, not a separate widget: a drag to the notch already opens the shelf, and a widget on the widgets page would compete with that drag.
 - A third drop tile, **Convert**, between Keep and AirDrop.
