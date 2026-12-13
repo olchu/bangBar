@@ -54,6 +54,10 @@ struct PanelTopBar: View {
                     fileShelfToggleButton
                 }
 
+                if surface == .terminal {
+                    TerminalCopyOutputButton(service: terminal, accentColor: accentColor)
+                }
+
                 PanelTopBarButton(systemImage: "gearshape", help: "Settings", action: onOpenSettings)
 
                 if surface == .terminal {
@@ -177,8 +181,22 @@ private struct PanelClearButton: View {
     let action: () -> Void
 
     var body: some View {
+        PanelTopBarTextButton(title: "Clear", systemImage: "trash", accentColor: accentColor, action: action)
+            .disabled(isEmpty)
+            .opacity(isEmpty ? 0.35 : 1)
+    }
+}
+
+/// A top-bar action with a label, in the accent: Clear, Copy output.
+struct PanelTopBarTextButton: View {
+    let title: String
+    let systemImage: String
+    let accentColor: Color
+    let action: () -> Void
+
+    var body: some View {
         Button(action: action) {
-            Label("Clear", systemImage: "trash")
+            Label(title, systemImage: systemImage)
                 .font(.system(size: 10, weight: .semibold, design: .monospaced))
                 .foregroundStyle(accentColor.opacity(0.9))
                 .padding(.horizontal, 7)
@@ -186,8 +204,6 @@ private struct PanelClearButton: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
-        .disabled(isEmpty)
-        .opacity(isEmpty ? 0.35 : 1)
     }
 }
 

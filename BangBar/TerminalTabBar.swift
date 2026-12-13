@@ -26,6 +26,30 @@ struct TerminalTabBar: View {
 }
 
 /// Copies the last command's output; shown in the top bar while there is one.
+/// A labeled button in the top bar rather than an icon: DropTerm users look for it, and over the terminal's text
+/// it covered the right-hand prompt.
+struct TerminalCopyOutputButton: View {
+    @ObservedObject var service: TerminalSessionService
+    let accentColor: Color
+    @State private var showsCopied = false
+
+    var body: some View {
+        if service.canCopyLastOutput {
+            PanelTopBarTextButton(
+                title: showsCopied ? "Copied" : "Copy output",
+                systemImage: showsCopied ? "checkmark" : "doc.on.doc",
+                accentColor: accentColor
+            ) {
+                guard service.copyLastOutput() else { return }
+                showsCopied = true
+                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { showsCopied = false }
+            }
+            .help("Copy last command output (⇧⌘C)")
+            .transition(.opacity)
+        }
+    }
+}
+
 private struct TerminalTabItem: View {
     let tab: TerminalTab
     let isSelected: Bool
