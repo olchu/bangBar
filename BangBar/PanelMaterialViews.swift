@@ -23,14 +23,14 @@ struct PanelBackground: View {
     let material: PanelMaterial
     let stripHeight: CGFloat
 
-    /// Over glass the dark band shows most, so there it starts right under the notch and fades sooner; the solid
-    /// black still covers the notch itself, or its edge would show.
+    /// Over glass the dark band shows most, so there it is one long fade from the top edge, with no solid part; the
+    /// scrim curve keeps it nearly black across the top bar.
     private var solidHeight: CGFloat {
-        material == .liquidGlass ? max(stripHeight - PanelLayout.notchContentClearance, 0) : stripHeight
+        material == .liquidGlass ? 0 : stripHeight
     }
 
     private var blendHeight: CGFloat {
-        material == .liquidGlass ? 24 : Self.stripBlend
+        material == .liquidGlass ? stripHeight + 34 : Self.stripBlend
     }
 
     var body: some View {
