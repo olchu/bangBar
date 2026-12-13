@@ -50,10 +50,6 @@ struct PanelTopBar: View {
                         .transition(.opacity)
                 }
 
-                if surface == .terminal {
-                    TerminalCopyOutputButton(service: terminal)
-                }
-
                 if surface != .terminal {
                     fileShelfToggleButton
                 }

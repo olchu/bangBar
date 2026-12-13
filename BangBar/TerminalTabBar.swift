@@ -26,25 +26,6 @@ struct TerminalTabBar: View {
 }
 
 /// Copies the last command's output; shown in the top bar while there is one.
-struct TerminalCopyOutputButton: View {
-    @ObservedObject var service: TerminalSessionService
-    @State private var showsCopied = false
-
-    var body: some View {
-        if service.canCopyLastOutput {
-            PanelTopBarButton(
-                systemImage: showsCopied ? "checkmark" : "doc.on.doc",
-                help: "Copy last command output (⇧⌘C)"
-            ) {
-                guard service.copyLastOutput() else { return }
-                showsCopied = true
-                DispatchQueue.main.asyncAfter(deadline: .now() + 1.2) { showsCopied = false }
-            }
-            .transition(.opacity)
-        }
-    }
-}
-
 private struct TerminalTabItem: View {
     let tab: TerminalTab
     let isSelected: Bool

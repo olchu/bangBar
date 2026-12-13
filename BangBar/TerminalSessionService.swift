@@ -22,7 +22,6 @@ struct TerminalTab: Identifiable, Equatable {
 final class TerminalSessionService: ObservableObject {
     @Published private(set) var tabs: [TerminalTab] = []
     @Published private(set) var selectedTabID: UUID?
-    @Published private(set) var canCopyLastOutput = false
 
     /// The last tab closed; the panel returns to the widgets.
     var onAllTabsClosed: (() -> Void)?
@@ -33,6 +32,7 @@ final class TerminalSessionService: ObservableObject {
     private var visibleHeight: CGFloat = 0
     private var accentColor = NSColor.white
     private var layoutBeforeFocus: KeyboardLayout?
+    private lazy var copyOutputButton = CopyOutputButton { [weak self] in self?.copyLastOutput() ?? false }
 
     private var selectedSurface: TerminalSurfaceView? {
         tabs.first { $0.id == selectedTabID }?.surface
@@ -143,10 +143,7 @@ final class TerminalSessionService: ObservableObject {
     }
 
     private func updateCopyOutputAvailability() {
-        let canCopy = selectedSurface?.canCopyLastOutput == true
-        if canCopyLastOutput != canCopy {
-            canCopyLastOutput = canCopy
-        }
+        copyOutputButton.isHidden = selectedSurface?.canCopyLastOutput != true
     }
 
     func closeTab(id: UUID) {
@@ -194,6 +191,24 @@ final class TerminalSessionService: ObservableObject {
         selected.setAccentColor(accentColor)
         selected.setVisible(true)
         selected.focusTerminal()
+        showCopyOutputButton(in: container)
+    }
+
+    /// In the terminal's bottom-right corner, over the text, like DropTerm's: the top bar was too easy to miss.
+    /// Re-added on top after the tabs, which `showSelectedTab` adds to the same container.
+    private func showCopyOutputButton(in container: NSView) {
+        copyOutputButton.contentTintColor = accentColor
+        if copyOutputButton.superview !== container {
+            copyOutputButton.removeFromSuperview()
+            container.addSubview(copyOutputButton)
+            NSLayoutConstraint.activate([
+                copyOutputButton.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -8),
+                copyOutputButton.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -6),
+            ])
+        } else {
+            container.addSubview(copyOutputButton, positioned: .above, relativeTo: nil)
+        }
+        updateCopyOutputAvailability()
     }
 
     /// Reported before every prompt, so the branch is re-read after each command too.
@@ -299,5 +314,50 @@ private enum GitHead {
             return reference.hasPrefix("refs/heads/") ? String(reference.dropFirst("refs/heads/".count)) : String(reference)
         }
         return head.isEmpty ? nil : String(head.prefix(7))
+    }
+}
+
+/// Copies the selected tab's last command output and shows a check mark for a moment.
+private final class CopyOutputButton: NSButton {
+    private let copy: () -> Bool
+    private var resetWorkItem: DispatchWorkItem?
+
+    init(copy: @escaping () -> Bool) {
+        self.copy = copy
+        super.init(frame: .zero)
+        isBordered = false
+        bezelStyle = .regularSquare
+        imagePosition = .imageOnly
+        symbolConfiguration = NSImage.SymbolConfiguration(pointSize: 11, weight: .semibold)
+        image = Self.copyImage
+        toolTip = "Copy last command output (⇧⌘C)"
+        wantsLayer = true
+        layer?.backgroundColor = NSColor.black.withAlphaComponent(0.6).cgColor
+        layer?.cornerRadius = 7
+        isHidden = true
+        translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            widthAnchor.constraint(equalToConstant: 26),
+            heightAnchor.constraint(equalToConstant: 26),
+        ])
+        target = self
+        action = #selector(click)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        nil
+    }
+
+    private static let copyImage = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: "Copy last command output")
+    private static let copiedImage = NSImage(systemSymbolName: "checkmark", accessibilityDescription: "Copied")
+
+    @objc private func click() {
+        guard copy() else { return }
+        image = Self.copiedImage
+        resetWorkItem?.cancel()
+        let reset = DispatchWorkItem { [weak self] in self?.image = Self.copyImage }
+        resetWorkItem = reset
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.2, execute: reset)
     }
 }
