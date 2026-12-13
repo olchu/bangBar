@@ -32,6 +32,9 @@ final class TerminalSurfaceView: NSView {
     /// Private OSC code for the running command; titles (OSC 2) stay with the user's shell and programs.
     private static let runningCommandOSC = 7701
 
+    /// The tab it belongs to, exported to its shell before the session starts.
+    var tabID: UUID?
+
     init(startingDirectory: String) {
         self.startingDirectory = startingDirectory
         terminalView = OutputObservingTerminalView(
@@ -291,6 +294,10 @@ final class TerminalSurfaceView: NSView {
         let shell = loginShell()
         let executableName = URL(fileURLWithPath: shell).lastPathComponent
         var environment = Terminal.getEnvironmentVariables(termName: "xterm-256color", trueColor: true)
+        // Lets BangBar's agent status bring an agent's tab forward; see AgentStatusService.focus.
+        if let tabID {
+            environment.append("BANGBAR_TERMINAL_TAB=\(tabID.uuidString)")
+        }
         if executableName == "zsh", let integrationDirectory = Self.zshIntegrationDirectory {
             environment.removeAll { $0.hasPrefix("ZDOTDIR=") }
             environment.append("ZDOTDIR=\(integrationDirectory.path)")

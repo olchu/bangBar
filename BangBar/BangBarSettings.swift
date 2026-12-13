@@ -211,7 +211,9 @@ enum BangBarWidget: String, CaseIterable, Identifiable {
         case .mirror: PanelLayout.mirrorWidgetWidth
         case .system: PanelLayout.systemWidgetWidth
         case .github: PanelLayout.githubWidgetWidth
+        // Agent status adds a column; the panel already re-lays out on every settings change.
         case .aiUsage: PanelLayout.aiUsageWidgetWidth
+            + (UserDefaults.standard.agentStatusEnabled ? PanelLayout.expandedWidgetSpacing + PanelLayout.agentSessionsColumnWidth : 0)
         case .companion: PanelLayout.companionWidgetWidth
         case .habits: PanelLayout.habitsWidgetWidth
         case .translator: PanelLayout.translatorWidgetWidth
@@ -263,6 +265,7 @@ enum BangBarSettings {
         static let accentFollowsArtwork = "accentFollowsArtwork"
         static let panelMaterial = "panelMaterial"
         static let panelGlowingOutline = "panelGlowingOutline"
+        static let agentStatusEnabled = "agentStatusEnabled"
         static let tintWalkingMan = "tintWalkingMan"
         static let panelActivationThreshold = "panelActivationThreshold"
         static let liveActivityPowerEnabled = "liveActivityPowerEnabled"
@@ -352,6 +355,7 @@ enum BangBarSettings {
             Key.accentFollowsArtwork: false,
             Key.panelMaterial: PanelMaterial.black.rawValue,
             Key.panelGlowingOutline: false,
+            Key.agentStatusEnabled: false,
             Key.tintWalkingMan: true,
             Key.panelActivationThreshold: 0,
             Key.liveActivityPowerEnabled: true,
@@ -567,6 +571,10 @@ extension UserDefaults {
 
     @objc dynamic var panelGlowingOutline: Bool {
         bool(forKey: BangBarSettings.Key.panelGlowingOutline)
+    }
+
+    @objc dynamic var agentStatusEnabled: Bool {
+        bool(forKey: BangBarSettings.Key.agentStatusEnabled)
     }
 
     @objc dynamic var nowPlayingShowsOtherAudio: Bool {

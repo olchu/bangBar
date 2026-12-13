@@ -36,6 +36,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         startWorkspaceTracking()
         calendarAlerts.start()
         notchNotices.isSuppressed = { [weak self] in self?.hoverPanel?.isExpandedMode == true }
+        hoverPanel?.agentStatus.onAttention = { [weak self] in self?.notchNotices.present(.activity(.agent($0))) }
         notchNotices.compactPanelFrame = { [weak self] in self?.hoverPanel?.compactPanelFrame }
         notchNotices.setCompactStripCovered = { [weak self] in self?.hoverPanel?.setCompactContentCovered($0) }
         keyboardSwitcher.onAutoSwitch = { [weak self] original, replacement in

@@ -2,21 +2,23 @@ import SwiftUI
 
 struct AIUsageWidget: View {
     @ObservedObject var service: AIUsageService
+    let agentStatus: AgentStatusService
     let isActive: Bool
     @Environment(\.panelTheme.accent) private var accentColor
+    @AppStorage(BangBarSettings.Key.agentStatusEnabled) private var agentStatusEnabled = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            HStack(spacing: 5) {
-                Image(systemName: "gauge.with.dots.needle.67percent")
-                    .font(.system(size: 11, weight: .semibold))
-                    .foregroundStyle(accentColor)
-
-                Text("AI Usage")
-                    .font(.system(size: 10, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.62))
+        HStack(alignment: .top, spacing: PanelLayout.expandedWidgetSpacing) {
+            usageColumn
+            if agentStatusEnabled {
+                AgentSessionsColumn(service: agentStatus, accentColor: accentColor)
             }
-            .frame(height: 14)
+        }
+    }
+
+    private var usageColumn: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            WidgetHeader(symbol: "gauge.with.dots.needle.67percent", title: "AI Usage", accentColor: accentColor)
 
             if rows.isEmpty {
                 emptyState
@@ -223,5 +225,24 @@ private enum AIUsageResetFormatter {
         let hours = Int(seconds / 3600)
         if hours > 0 { return "·\(hours)h" }
         return "·\(Int(seconds / 60))m"
+    }
+}
+
+/// The AI Usage widget's column header, shared with the Agents column beside it.
+struct WidgetHeader: View {
+    let symbol: String
+    let title: String
+    let accentColor: Color
+
+    var body: some View {
+        HStack(spacing: 5) {
+            Image(systemName: symbol)
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(accentColor)
+            Text(title)
+                .font(.system(size: 10, weight: .semibold, design: .monospaced))
+                .foregroundStyle(.white.opacity(0.62))
+        }
+        .frame(height: 14)
     }
 }

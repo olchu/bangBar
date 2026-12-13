@@ -71,6 +71,8 @@ enum PanelLayout {
     static let systemWidgetWidth: CGFloat = 160
     static let githubWidgetWidth: CGFloat = 150
     static let aiUsageWidgetWidth: CGFloat = 170
+    /// Beside the AI Usage column while agent status is on.
+    static let agentSessionsColumnWidth: CGFloat = 150
     static let companionWidgetWidth: CGFloat = 170
     static let habitsWidgetWidth: CGFloat = 220
     static let translatorWidgetWidth: CGFloat = 150

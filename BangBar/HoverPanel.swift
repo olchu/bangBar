@@ -26,6 +26,7 @@ class HoverPanel: NSPanel {
     let clipboardHistory = ClipboardHistoryService()
     let fileShelf = FileShelfService()
     lazy var fileConversion = FileConversionService(shelf: fileShelf)
+    let agentStatus = AgentStatusService()
     private(set) lazy var themeService = PanelThemeService(nowPlaying: nowPlaying)
     private let terminal = TerminalSessionService()
     /// AppKit, not SwiftUI: the expanded content is drawn with a `scaleEffect` that would blur terminal text.
@@ -125,6 +126,8 @@ class HoverPanel: NSPanel {
     }
 
     private func setupPanel() {
+        agentStatus.isBangBarTerminalShown = { [weak self] in self?.isTerminalShown == true }
+        agentStatus.showBangBarTerminalTab = { [weak self] in self?.showTerminalTab($0) }
         if let screen = NSScreen.main {
             applyScreenMetrics(of: screen)
         }
@@ -150,6 +153,7 @@ class HoverPanel: NSPanel {
             clipboardHistory: clipboardHistory,
             fileShelf: fileShelf,
             fileConversion: fileConversion,
+            agentStatus: agentStatus,
             terminal: terminal,
             onOpenSettings: { [weak self] in
                 self?.onOpenSettings?()
@@ -324,6 +328,15 @@ class HoverPanel: NSPanel {
         } else {
             state.surface = .terminal
             slideIn(on: preferredScreen)
+        }
+    }
+
+    /// An agent's session in BangBar's own terminal: that tab, in front.
+    private func showTerminalTab(_ id: UUID) {
+        guard terminal.tabs.contains(where: { $0.id == id }) else { return }
+        terminal.select(id)
+        if !isTerminalShown {
+            toggleTerminal(on: nil)
         }
     }
 

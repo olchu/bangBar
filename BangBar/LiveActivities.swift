@@ -20,6 +20,10 @@ struct LiveActivity {
             detail: "\(battery.level)%"
         )
     }
+
+    static func agent(_ session: AgentSession) -> LiveActivity {
+        LiveActivity(symbol: session.state.symbolName, title: "\(session.agent.title) · \(session.project)", detail: session.state.title)
+    }
 }
 
 final class LiveActivityController {

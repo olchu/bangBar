@@ -1528,12 +1528,6 @@ From a comparison with NotchNook, Alcove, Boring Notch, DynamicLake, Atoll, MewN
   3. **Touch**: open the panel with a tap on the island area, not only by hovering.
 - First step: a small diagnostic that logs the screen's frame, safe-area insets and auxiliary areas, to be run on the new MacBook Pro.
 
-### Lyrics
-
-- Synced lyrics for the playing track (NotchNook Pro, Atoll and Notchy have them).
-- Source: LRCLIB (`lrclib.net`), a public API without a key. Sends track title, artist, album and duration; add a row to the Privacy table.
-- Shown as the current line in the Now Playing widget, and optionally in the compact strip.
-
 ### Weather
 
 - Replaces the "WeatherWidget" idea in the Potential Widget Backlog with a concrete source: Open-Meteo, public and keyless (WeatherKit needs a paid developer account).
@@ -1553,14 +1547,40 @@ From a comparison with NotchNook, Alcove, Boring Notch, DynamicLake, Atoll, MewN
 
 ### AI agent status in the notch
 
-- Extend the AI Usage widget to show what Claude Code and Codex are doing: working, waiting for input or approval, finished. A notice grows out of the notch when an agent needs attention; clicking it brings its terminal to the front.
-- **Behind a toggle, off by default.** Many people already watch their agents in another app (the user does); two indicators of the same thing would be noise. Settings › Widgets › AI Usage gets the switch.
-- Next task after Panel Themes phase 1 (decided December 13, 2026).
-- Fed by Claude Code hooks writing a small status file, so no private API is involved. NotchNook Pro (agent approvals), Notchy (AI usage) and MacNotch (AI coding monitoring) are moving the same way; BangBar already has the AI Usage base.
+**Status:** ✅ Implemented (December 2026).
+
+**What:** what Claude Code and Codex sessions are doing, at the notch: working, waiting for you (a permission or an answer), finished.
+
+**Switch:** Settings › Widgets › AI Usage › **Agent status** (`agentStatusEnabled`, **off by default**). Many people already watch their agents in another app (the user does, through claude-robot); two indicators of the same thing would be noise.
+
+**Claude Code: BangBar's own hooks.**
+- Turning the switch on writes a hook script, `~/Library/Application Support/BangBar/AgentStatus/bangbar-agent-hook`, and adds one entry per event to `~/.claude/settings.json`: `UserPromptSubmit` (prompt), `PostToolUse` (post-tool), `Notification` (notify), `PermissionRequest` (permission), `Stop` (stop), `StopFailure` (stop-failure), `SessionEnd` (session-end). Other tools' hooks are never touched: Claude Code runs every hook for an event, so BangBar's entries sit next to them. Its entries are recognized by the script's name; turning the switch off removes exactly those. The first write keeps a copy of the file as `settings.json.bangbar-backup`. The file is written only when BangBar's entries are missing or stale, as sorted, pretty-printed JSON. With the switch off, every launch removes entries a previous run left behind. Claude Code reads hooks when a session starts, so sessions already running are not seen until restarted.
+- The script does nothing but drop one small JSON file per event into `AgentStatus/inbox/`, next to itself: the event name, the terminal app (`__CFBundleIdentifier`), BangBar's own terminal tab (`BANGBAR_TERMINAL_TAB`, set in BangBar's shells), and `session_id`, `cwd` and `message` taken from the first 4 KB of the hook's JSON. A tool's output is never copied; the rest of stdin is drained. It never blocks Claude: no network, no waiting, always exit 0. Without the inbox folder (the switch is off) it records nothing; turning the switch off removes the folder, which also silences hooks that could not be removed.
+- BangBar watches the inbox with FSEvents (no polling) and reads and deletes each file in order, on a background queue; the event time is the file's creation date.
+
+**Codex: its session logs, read only.** Codex has a single `notify` slot and Codex Computer Use holds it, so BangBar does not touch Codex's config. It watches `~/.codex/sessions` with FSEvents and reads, on a background queue, only the lines appended since it started (a log first seen is read from its last 64 KB, and only its latest event counts, with no notice): `session_meta` gives the project folder, `event_msg` `task_started` (and `item_completed`, which also moves a session past an approval) means working, `task_complete` finished, any event whose type mentions approval means waiting. Logs older than the launch are ignored.
+
+**Sessions:** `AgentStatusService` (owned by `HoverPanel`) keeps one entry per session: agent, project (the last component of `cwd`), state, when the state began, the terminal it runs in. Claude: prompt and post-tool → working; permission → waiting; notify → waiting when the message asks for a permission, otherwise it leaves a finished session finished; stop and stop-failure → finished; session-end → gone. Finished sessions drop out after 15 minutes, a working one with no event for 30 minutes too, a waiting one with no event for 4 hours (killed with its terminal window, it never reports its end). A permission request and its Notification are one wait: one notice.
+
+**Notices:** through `NotchNoticeCenter` like the other live activities, with the project as the title:
+- waiting → `hand.raised.fill` · "Needs you";
+- finished → `checkmark.circle.fill` · "Done", only when the run took at least 20 seconds (a quick answer is no news);
+- no notice while the session's terminal app is frontmost (BangBar's own terminal: while it is open in the panel).
+
+**Widget:** with the switch on, the AI Usage widget gets a second column, **Agents** (150 pt; `BangBarWidget.layoutWidth` reads the setting, so the panel widens): up to four sessions, the most urgent first (waiting, working, finished), each a row with the agent, the project and the state; "+N more" beyond four; "No agents running" when empty. Clicking a row brings its terminal to the front: BangBar's own terminal opens the panel on that tab; another app is activated by its bundle identifier. Codex sessions carry no terminal, so their rows do nothing.
+
+**Not included:** approving a permission from the notch, Codex approvals beyond what its log shows, other agents.
 
 ### Distribution through Homebrew
 
 - A Homebrew cask, as Boring Notch has. Without a Developer ID the app stays unsigned for Gatekeeper, so the cask must document the first-launch step. Builds on the "Auto-Update" section.
+
+### Lyrics
+
+- Moved to the end of the roadmap by the user (December 13, 2026).
+- Synced lyrics for the playing track (NotchNook Pro, Atoll and Notchy have them).
+- Source: LRCLIB (`lrclib.net`), a public API without a key. Sends track title, artist, album and duration; add a row to the Privacy table.
+- Shown as the current line in the Now Playing widget, and optionally in the compact strip.
 
 ### Not feasible under the current constraints
 

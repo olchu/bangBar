@@ -50,6 +50,8 @@ struct SettingsView: View {
     @AppStorage(BangBarSettings.Key.accentFollowsArtwork) private var accentFollowsArtwork = false
     @AppStorage(BangBarSettings.Key.panelMaterial) private var panelMaterial = PanelMaterial.black
     @AppStorage(BangBarSettings.Key.panelGlowingOutline) private var panelGlowingOutline = false
+    @AppStorage(BangBarSettings.Key.agentStatusEnabled) private var agentStatusEnabled = false
+    @State private var agentStatusSources = ""
     @AppStorage(BangBarSettings.Key.panelActivationThreshold) private var panelActivationThreshold = 0
     @AppStorage(BangBarSettings.Key.liveActivityPowerEnabled) private var liveActivityPowerEnabled = true
     @AppStorage(BangBarSettings.Key.liveActivityAudioEnabled) private var liveActivityAudioEnabled = true
@@ -402,6 +404,8 @@ struct SettingsView: View {
             habitsWidgetSettings(accentColor: accentColor)
         case .dayPlans:
             dayPlansWidgetSettings(accentColor: accentColor)
+        case .aiUsage:
+            aiUsageWidgetSettings(accentColor: accentColor)
         }
     }
 
@@ -546,6 +550,44 @@ struct SettingsView: View {
         ) {
             HabitSettingsContent(service: habits, accentColor: accentColor)
         }
+    }
+
+    private func aiUsageWidgetSettings(accentColor: Color) -> some View {
+        widgetSpecificSettings(
+            widget: .aiUsage,
+            description: "Codex and Claude Code quota, and optionally what their sessions are doing."
+        ) {
+            SettingsCard {
+                SettingsToggleRow(
+                    title: "Agent status",
+                    subtitle: "Lists Claude Code and Codex sessions next to the quota and shows a notice at the notch when an agent waits for you or finishes a long run. While on, BangBar adds its own hooks to ~/.claude/settings.json (next to other tools' hooks, which it never touches) and reads Codex's session logs. Off by default: another app may already show this.",
+                    isOn: $agentStatusEnabled,
+                    accentColor: accentColor
+                )
+                if agentStatusEnabled {
+                    SettingsDivider()
+                    SettingsRowLabel(title: "Sources", subtitle: agentStatusSources)
+                        .padding(.vertical, 14)
+                }
+            }
+            // The service installs the hooks right after the toggle changes; read the result once it has.
+            .task(id: agentStatusEnabled) {
+                try? await Task.sleep(for: .milliseconds(300))
+                agentStatusSources = Self.describeAgentStatusSources()
+            }
+        }
+    }
+
+    private static func describeAgentStatusSources() -> String {
+        let claude = if !AgentHookInstaller.isClaudeInstalled {
+            "Claude Code: not found (no ~/.claude)"
+        } else if AgentHookInstaller.isInstalled() {
+            "Claude Code: hooks added"
+        } else {
+            "Claude Code: hooks could not be added to ~/.claude/settings.json"
+        }
+        let codex = AgentHookInstaller.isCodexInstalled ? "Codex: reading session logs" : "Codex: not found (no session logs)"
+        return "\(claude)\n\(codex)"
     }
 
     private func dayPlansWidgetSettings(accentColor: Color) -> some View {
@@ -1208,6 +1250,7 @@ private enum WidgetConfigurationTab: CaseIterable, Identifiable {
     case github
     case habits
     case dayPlans
+    case aiUsage
 
     var id: Self { self }
 
@@ -1222,6 +1265,7 @@ private enum WidgetConfigurationTab: CaseIterable, Identifiable {
         case .github: return "GitHub"
         case .habits: return "Habits"
         case .dayPlans: return "Day Plans"
+        case .aiUsage: return "AI Usage"
         }
     }
 }

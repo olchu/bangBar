@@ -9,6 +9,7 @@ struct PanelContentView: View {
     let clipboardHistory: ClipboardHistoryService
     let fileShelf: FileShelfService
     let fileConversion: FileConversionService
+    let agentStatus: AgentStatusService
     let terminal: TerminalSessionService
     let onOpenSettings: () -> Void
     let onCloseTerminal: () -> Void
@@ -414,7 +415,7 @@ struct PanelContentView: View {
                 case .github:
                     GitHubWidget(contributions: githubContributions, isActive: isActive)
                 case .aiUsage:
-                    AIUsageWidget(service: aiUsage, isActive: isActive)
+                    AIUsageWidget(service: aiUsage, agentStatus: agentStatus, isActive: isActive)
                 case .companion:
                     EmptyView()
                 case .habits:

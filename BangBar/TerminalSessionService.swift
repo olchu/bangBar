@@ -108,6 +108,7 @@ final class TerminalSessionService: ObservableObject {
         let tab = TerminalTab(path: directory, surface: surface)
         // The id, not the tab: the tab holds the surface, which holds these closures.
         let id = tab.id
+        surface.tabID = id
         surface.onProcessTermination = { [weak self] in
             self?.removeTab(id: id)
         }
