@@ -7,7 +7,18 @@ extension PanelMaterial {
 /// The panel's material under its content, with the strip at the notch always black, or the notch would read as a
 /// hole in the panel. The strip blends into the material just below it.
 struct PanelBackground: View {
-    static let stripBlend: CGFloat = 14
+    static let stripBlend: CGFloat = 40
+
+    /// A scrim curve, not a straight line: a linear fade reads as a hard band at both ends (Mach bands).
+    static let stripFade = LinearGradient(
+        stops: [
+            (0, 1), (0.081, 0.987), (0.155, 0.951), (0.225, 0.896), (0.29, 0.825), (0.353, 0.741), (0.412, 0.648),
+            (0.471, 0.55), (0.529, 0.45), (0.588, 0.352), (0.647, 0.259), (0.71, 0.175), (0.775, 0.104),
+            (0.845, 0.049), (0.919, 0.013), (1, 0),
+        ].map { location, opacity in Gradient.Stop(color: .black.opacity(opacity), location: location) },
+        startPoint: .top,
+        endPoint: .bottom
+    )
 
     let material: PanelMaterial
     let stripHeight: CGFloat
@@ -17,8 +28,7 @@ struct PanelBackground: View {
         materialFill.overlay(alignment: .top) {
             VStack(spacing: 0) {
                 Color.black.frame(height: stripHeight)
-                LinearGradient(colors: [.black, .clear], startPoint: .top, endPoint: .bottom)
-                    .frame(height: Self.stripBlend)
+                Self.stripFade.frame(height: Self.stripBlend)
             }
         }
     }
