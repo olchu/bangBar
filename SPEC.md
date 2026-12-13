@@ -1295,6 +1295,7 @@ Implemented as a custom dark macOS settings window (`SettingsView`), opened from
 
 **Appearance section:**
 - Accent color picker is shown as a wide swatch button with the current hex value; clicking it opens the system color panel, stores the value as a hex string in `UserDefaults`, and defaults to `#FF383C`. Reset button disables itself when the current value equals the default.
+- Toggle: Accent from artwork (default off) — while a track plays, the panel and the notch notices take the color of its artwork (see Panel Themes › Step 1).
 - Toggle: Tint walking figure — applies accent color to the no-plans MP4 animation.
 
 **Clipboard section:**
@@ -1602,6 +1603,11 @@ From a comparison with NotchNook, Alcove, Boring Notch, DynamicLake, Atoll, MewN
    - Type: monospaced (today's labels) or rounded.
    - Density: compact or roomy.
    - Panel opacity in percent (NotchNook has it).
+
+**Step 1 — foundation and accent from the artwork (🚧 in progress):**
+- `PanelTheme` (for now just the accent color) goes into the SwiftUI environment as `\.panelTheme`. Every view hosted in the panel and the notch notices reads `theme.accent` instead of `@AppStorage(accentColorHex)`. Windows outside the panel (Settings, Tasks, the reminder and countdown editors) keep the fixed accent: the theme dresses the notch, not the app's windows. The terminal's cursor accent comes from the theme when it opens.
+- `PanelThemeService` (owned by `HoverPanel`) publishes the theme: the fixed accent, or, when **Accent from artwork** is on (Settings › Appearance, `accentFollowsArtwork`, default off), the artwork color of the current track. It watches the two settings through KVO and the Now Playing artwork; a new color is published only when it changes, and the panel animates between colors.
+- `ArtworkPalette` finds the artwork color off the main thread: the artwork drawn at 32×32, pixels too grey or too dark to be an accent skipped, hues binned and weighted by saturation × brightness, the strongest bin averaged. The result is lifted to at least 0.45 saturation and 0.75 brightness so it reads on black. Artwork without such a color (black and white, near-grey) keeps the fixed accent, as does no track or no artwork. A paused track keeps its color.
 
 **Phase 1 (proposed):** `PanelTheme` in the environment; materials Black / Liquid Glass / Graphite; the artwork accent mode; the glowing outline; four or five presets with thumbnails in Settings › Appearance. No private API, no third-party code.
 

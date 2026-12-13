@@ -6,7 +6,7 @@ struct MoonWidget: View {
     private static let moonDiskSize: CGFloat = 78
 
     let date: Date
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
+    @Environment(\.panelTheme.accent) private var accentColor
     @AppStorage(BangBarSettings.Key.moonUsesCurrentLocation) private var usesCurrentLocation = true
     @AppStorage(BangBarSettings.Key.moonLatitude) private var latitude = 41.0082
     @AppStorage(BangBarSettings.Key.moonLongitude) private var longitude = 28.9784
@@ -25,10 +25,6 @@ struct MoonWidget: View {
 
     private var phase: MoonPhase {
         MoonPhase(date: date)
-    }
-
-    private var accentColor: Color {
-        Color(hex: accentColorHex)
     }
 
     var body: some View {

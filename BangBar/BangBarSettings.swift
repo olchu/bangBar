@@ -260,6 +260,7 @@ enum BangBarSettings {
         static let moonCurrentLatitude = "moonCurrentLatitude"
         static let moonCurrentLongitude = "moonCurrentLongitude"
         static let accentColorHex = "accentColorHex"
+        static let accentFollowsArtwork = "accentFollowsArtwork"
         static let tintWalkingMan = "tintWalkingMan"
         static let panelActivationThreshold = "panelActivationThreshold"
         static let liveActivityPowerEnabled = "liveActivityPowerEnabled"
@@ -346,6 +347,7 @@ enum BangBarSettings {
             Key.moonLatitude: 41.0082,
             Key.moonLongitude: 28.9784,
             Key.accentColorHex: defaultAccentColorHex,
+            Key.accentFollowsArtwork: false,
             Key.tintWalkingMan: true,
             Key.panelActivationThreshold: 0,
             Key.liveActivityPowerEnabled: true,
@@ -547,6 +549,14 @@ extension Color {
 
 /// Key paths for KVO on single settings; each property name must equal its defaults key.
 extension UserDefaults {
+    @objc dynamic var accentColorHex: String? {
+        string(forKey: BangBarSettings.Key.accentColorHex)
+    }
+
+    @objc dynamic var accentFollowsArtwork: Bool {
+        bool(forKey: BangBarSettings.Key.accentFollowsArtwork)
+    }
+
     @objc dynamic var nowPlayingShowsOtherAudio: Bool {
         bool(forKey: BangBarSettings.Key.nowPlayingShowsOtherAudio)
     }

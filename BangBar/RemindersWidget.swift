@@ -5,8 +5,7 @@ struct RemindersWidget: View {
     @ObservedObject var service: ReminderService
     let isPanelContentVisible: Bool
 
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
-    private var accentColor: Color { Color(hex: accentColorHex) }
+    @Environment(\.panelTheme.accent) private var accentColor
     @State private var addController: NSWindowController?
 
     private let maxVisible = 4

@@ -136,9 +136,8 @@ struct ClockWidget: View {
     private struct EmptyCalendarEventsView: View {
         let isPanelContentVisible: Bool
 
-        @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
+        @Environment(\.panelTheme.accent) private var accentColor
         @AppStorage(BangBarSettings.Key.tintWalkingMan) private var tintWalkingMan = true
-        private var accentColor: Color { Color(hex: accentColorHex) }
 
         var body: some View {
             HStack(alignment: .center, spacing: 8) {
@@ -353,8 +352,7 @@ struct ClockWidget: View {
         return formatter
     }()
 
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
-    private var accentColor: Color { Color(hex: accentColorHex) }
+    @Environment(\.panelTheme.accent) private var accentColor
 
     private var inlineDate: some View {
         HStack(alignment: .firstTextBaseline, spacing: 4) {

@@ -3,7 +3,7 @@ import SwiftUI
 struct AIUsageWidget: View {
     @ObservedObject var service: AIUsageService
     let isActive: Bool
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
+    @Environment(\.panelTheme.accent) private var accentColor
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -42,8 +42,6 @@ struct AIUsageWidget: View {
             }
         }
     }
-
-    private var accentColor: Color { Color(hex: accentColorHex) }
 
     private var rows: [AIUsageProviderRow.Data] {
         [

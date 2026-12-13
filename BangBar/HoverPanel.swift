@@ -26,6 +26,7 @@ class HoverPanel: NSPanel {
     let clipboardHistory = ClipboardHistoryService()
     let fileShelf = FileShelfService()
     lazy var fileConversion = FileConversionService(shelf: fileShelf)
+    private(set) lazy var themeService = PanelThemeService(nowPlaying: nowPlaying)
     private let terminal = TerminalSessionService()
     /// AppKit, not SwiftUI: the expanded content is drawn with a `scaleEffect` that would blur terminal text.
     private let terminalContainer = FlippedView()
@@ -134,7 +135,7 @@ class HoverPanel: NSPanel {
         titleVisibility = .hidden
         titlebarAppearsTransparent = true
 
-        let hostingView = HoverHostingView(rootView: PanelContentView(
+        let hostingView = HoverHostingView(rootView: ThemeReader(themeService: themeService) { PanelContentView(
             state: state,
             nowPlaying: nowPlaying,
             pomodoro: pomodoro,
@@ -148,7 +149,7 @@ class HoverPanel: NSPanel {
             onCloseTerminal: { [weak self] in
                 self?.closeTerminal()
             }
-        ))
+        ) })
         hostingView.onHoverEvent = { [weak self] event in
             self?.onHoverEvent?(event)
         }
@@ -364,8 +365,7 @@ class HoverPanel: NSPanel {
         }
 
         makeKey()
-        let accentHex = UserDefaults.standard.string(forKey: BangBarSettings.Key.accentColorHex) ?? ""
-        terminal.present(in: terminalContainer, accentColor: NSColor(Color(hex: accentHex)))
+        terminal.present(in: terminalContainer, accentColor: NSColor(themeService.theme.accent))
     }
 
     /// Back to the widgets; the shell keeps running.

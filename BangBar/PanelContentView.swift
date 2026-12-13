@@ -28,7 +28,7 @@ struct PanelContentView: View {
     @AppStorage(BangBarSettings.Key.showRemindersWidget) private var showRemindersWidget = true
     @AppStorage(BangBarSettings.Key.widgetOrder) private var widgetOrderRaw = BangBarSettings.defaultWidgetOrderRaw
     @AppStorage(BangBarSettings.Key.widgetPages) private var widgetPagesRaw = "{}"
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
+    @Environment(\.panelTheme.accent) private var accentColor
     @StateObject private var mirror = MirrorCameraService()
     @StateObject private var calendarEvents = CalendarEventService()
     @StateObject private var reminders = ReminderService()
@@ -273,7 +273,7 @@ struct PanelContentView: View {
         HStack(spacing: 6) {
             ForEach(0..<2, id: \.self) { page in
                 Circle()
-                    .fill(page == state.currentPage ? Color(hex: accentColorHex) : Color.white.opacity(0.25))
+                    .fill(page == state.currentPage ? accentColor : Color.white.opacity(0.25))
                     .frame(width: 5, height: 5)
             }
         }

@@ -101,6 +101,7 @@ final class NotchNoticeCenter {
     ]
     private static let spaceRestoreDelay: TimeInterval = 0.2
 
+    private let themeService: PanelThemeService
     var isSuppressed: () -> Bool = { false }
     var compactPanelFrame: () -> NSRect? = { nil }
     /// Hides the compact strip's artwork and indicator while a notice takes their places, and brings them back.
@@ -113,6 +114,10 @@ final class NotchNoticeCenter {
     private var hideWorkItem: DispatchWorkItem?
     private var orderOutWorkItem: DispatchWorkItem?
     private var spaceRestoreWorkItem: DispatchWorkItem?
+
+    init(themeService: PanelThemeService) {
+        self.themeService = themeService
+    }
 
     func present(_ notice: NotchNotice, overridesSuppression: Bool = false) {
         guard overridesSuppression || !isSuppressed(), let presentation = presentation(for: notice) else { return }
@@ -262,7 +267,7 @@ final class NotchNoticeCenter {
         panel.hasShadow = false
         panel.ignoresMouseEvents = true
         panel.hidesOnDeactivate = false
-        panel.contentView = NSHostingView(rootView: NotchNoticeView(state: state))
+        panel.contentView = NSHostingView(rootView: ThemeReader(themeService: themeService) { NotchNoticeView(state: state) })
         return panel
     }
 }
@@ -407,10 +412,9 @@ struct NotchStripGeometry: Equatable {
 
 private struct NotchNoticeView: View {
     @ObservedObject var state: NotchNoticeState
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
+    @Environment(\.panelTheme.accent) private var accentColor
 
     var body: some View {
-        let accentColor = Color(hex: accentColorHex)
         switch state.presentation {
         case .below(let geometry, let original, let replacement):
             LayoutSwitchNoticeView(

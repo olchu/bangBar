@@ -6,7 +6,7 @@ import SwiftUI
 struct SystemWidget: View {
     let isActive: Bool
     @StateObject private var metrics = SystemMetricsService()
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
+    @Environment(\.panelTheme.accent) private var accentColor
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
@@ -94,8 +94,6 @@ struct SystemWidget: View {
             metrics.stop()
         }
     }
-
-    private var accentColor: Color { Color(hex: accentColorHex) }
 
     private var statusColor: Color {
         metrics.needsAttention ? .orange : accentColor

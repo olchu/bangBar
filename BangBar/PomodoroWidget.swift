@@ -3,9 +3,8 @@ import SwiftUI
 struct PomodoroWidget: View {
     @ObservedObject var
     service: PomodoroService
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
+    @Environment(\.panelTheme.accent) private var accentColor
 
-    private var accentColor: Color { Color(hex: accentColorHex) }
     private let tickCount = 72
     private let outerRadius: CGFloat = 51
 
@@ -95,9 +94,8 @@ struct PomodoroWidget: View {
 
 struct CompactPomodoroWidget: View {
     @ObservedObject var service: PomodoroService
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
+    @Environment(\.panelTheme.accent) private var accentColor
 
-    private var accentColor: Color { Color(hex: accentColorHex) }
     private let tickCount = 28
 
     var body: some View {

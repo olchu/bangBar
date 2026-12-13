@@ -7,13 +7,11 @@ struct FileShelfView: View {
     @ObservedObject var conversion: FileConversionService
     let isDropActive: Bool
     let topSafeInset: CGFloat
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
+    @Environment(\.panelTheme.accent) private var accentColor
     @State private var isAirDropTargeted = false
     @State private var isConvertTargeted = false
     @State private var pendingConversion: [URL]?
     @State private var isShelfTargeted = false
-
-    private var accentColor: Color { Color(hex: accentColorHex) }
 
     var body: some View {
         HStack(spacing: 12) {

@@ -5,15 +5,13 @@ struct DayPlansWidget: View {
     @ObservedObject var service: DayPlanService
     let isPanelContentVisible: Bool
 
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
+    @Environment(\.panelTheme.accent) private var accentColor
     @State private var scrollViewIdentity = UUID()
     @State private var pendingScrollReset: Task<Void, Never>?
     @State private var pendingScrollEnable: Task<Void, Never>?
     @State private var isScrollEnabled = false
     @State private var isMonitoringExternalChanges = false
     @State private var selectedGroupFilterID: UUID?
-
-    private var accentColor: Color { Color(hex: accentColorHex) }
 
     private var displayedTodayItems: [DayPlanItem] {
         let filteredItems: [DayPlanItem]

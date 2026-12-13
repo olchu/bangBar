@@ -17,7 +17,8 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     private let calendarAlerts = CalendarAlertService()
     private let healthMonitor = AppHealthMonitor()
     private let keyboardSwitcher = KeyboardSwitcherService()
-    private let notchNotices = NotchNoticeCenter()
+    // Lazy: notices wear the panel's theme, so the center is built after the panel.
+    private lazy var notchNotices = NotchNoticeCenter(themeService: hoverPanel!.themeService)
     private lazy var keyboardSwitchNotice = KeyboardSwitchNoticeController(center: notchNotices)
     private lazy var liveActivities = LiveActivityController(center: notchNotices)
     private var compactExpansionGraceUntil: Date = .distantPast

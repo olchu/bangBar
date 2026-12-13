@@ -13,12 +13,8 @@ struct PanelTopBar: View {
     let clipboardHistory: ClipboardHistoryService
     let fileShelf: FileShelfService
     let onOpenSettings: () -> Void
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
+    @Environment(\.panelTheme.accent) private var accentColor
     @AppStorage(BangBarSettings.Key.clipboardButtonPosition) private var clipboardButtonPositionRaw = ClipboardButtonPosition.nearNotch.rawValue
-
-    private var accentColor: Color {
-        Color(hex: accentColorHex)
-    }
 
     private var showsClipboardHistory: Bool {
         surface == .clipboard

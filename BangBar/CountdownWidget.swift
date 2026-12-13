@@ -5,10 +5,8 @@ struct CountdownWidget: View {
     @ObservedObject var service: CountdownService
     let date: Date
 
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
+    @Environment(\.panelTheme.accent) private var accentColor
     @State private var editorController: NSWindowController?
-
-    private var accentColor: Color { Color(hex: accentColorHex) }
 
     var body: some View {
         let remaining = service.countdown?.remaining(at: date)

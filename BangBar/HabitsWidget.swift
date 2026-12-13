@@ -4,14 +4,11 @@ import SwiftUI
 struct HabitsWidget: View {
     @ObservedObject var service: HabitService
     let isPanelContentVisible: Bool
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex =
-        BangBarSettings.defaultAccentColorHex
+    @Environment(\.panelTheme.accent) private var accentColor
     @State private var scrollViewIdentity = UUID()
     @State private var pendingScrollReset: Task<Void, Never>?
     @State private var pendingScrollEnable: Task<Void, Never>?
     @State private var isScrollEnabled = false
-
-    private var accentColor: Color { Color(hex: accentColorHex) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {

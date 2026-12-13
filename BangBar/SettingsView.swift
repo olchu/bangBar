@@ -47,6 +47,7 @@ struct SettingsView: View {
     private var calendarAlertBlurIntensity = BangBarSettings.defaultCalendarAlertBlurRadius
     @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
     @AppStorage(BangBarSettings.Key.tintWalkingMan) private var tintWalkingMan = true
+    @AppStorage(BangBarSettings.Key.accentFollowsArtwork) private var accentFollowsArtwork = false
     @AppStorage(BangBarSettings.Key.panelActivationThreshold) private var panelActivationThreshold = 0
     @AppStorage(BangBarSettings.Key.liveActivityPowerEnabled) private var liveActivityPowerEnabled = true
     @AppStorage(BangBarSettings.Key.liveActivityAudioEnabled) private var liveActivityAudioEnabled = true
@@ -983,6 +984,14 @@ struct SettingsView: View {
                     .disabled(accentColorHex == BangBarSettings.defaultAccentColorHex)
                 }
                 .frame(height: 52)
+
+                SettingsDivider()
+                SettingsToggleRow(
+                    title: "Accent from artwork",
+                    subtitle: "While a track plays, the notch takes the color of its artwork",
+                    isOn: $accentFollowsArtwork,
+                    accentColor: accentColor
+                )
 
                 SettingsDivider()
                 SettingsToggleRow(title: "Tint walking figure", isOn: $tintWalkingMan, accentColor: accentColor)

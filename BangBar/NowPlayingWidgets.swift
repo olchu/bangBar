@@ -6,8 +6,7 @@ struct NowPlayingWidget: View {
     let hideArtwork: Bool
     let isActive: Bool
 
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
-    private var accentColor: Color { Color(hex: accentColorHex) }
+    @Environment(\.panelTheme.accent) private var accentColor
 
     @State private var dragPosition: Double? = nil
     @State private var barWidth: CGFloat = 0
@@ -203,9 +202,7 @@ private struct FavoriteCornerShape: Shape {
 }
 
 struct ArtworkPlaceholder: View {
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
-
-    private var accentColor: Color { Color(hex: accentColorHex) }
+    @Environment(\.panelTheme.accent) private var accentColor
 
     var body: some View {
         ZStack {

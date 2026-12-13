@@ -296,11 +296,10 @@ private struct ClipboardTextRow: View {
     let onCopy: () -> Void
     let onTogglePin: () -> Void
     let onRemove: () -> Void
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
+    @Environment(\.panelTheme.accent) private var accentColor
     @State private var isHovering = false
     @State private var copyFeedbackID: UUID?
 
-    private var accentColor: Color { Color(hex: accentColorHex) }
     private var didCopy: Bool { copyFeedbackID != nil }
 
     var body: some View {
@@ -415,12 +414,10 @@ private struct ClipboardGroupCard: View {
     let onRename: (String) -> Void
     let onDelete: () -> Void
 
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
+    @Environment(\.panelTheme.accent) private var accentColor
     @State private var isHovering = false
     @State private var isRenaming = false
     @State private var editedName = ""
-
-    private var accentColor: Color { Color(hex: accentColorHex) }
 
     var body: some View {
         ZStack(alignment: .topTrailing) {
@@ -549,13 +546,9 @@ private struct ClipboardHistoryCard: View {
     let onCopy: () -> Void
     let onTogglePin: () -> Void
     let onRemove: () -> Void
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
+    @Environment(\.panelTheme.accent) private var accentColor
     @State private var isHovering = false
     @State private var copyFeedbackID: UUID?
-
-    private var accentColor: Color {
-        Color(hex: accentColorHex)
-    }
 
     var body: some View {
         ZStack(alignment: .topTrailing) {

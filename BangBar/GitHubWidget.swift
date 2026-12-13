@@ -6,7 +6,7 @@ import SwiftUI
 struct GitHubWidget: View {
     @ObservedObject var contributions: GitHubContributionsService
     let isActive: Bool
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
+    @Environment(\.panelTheme.accent) private var accentColor
     @AppStorage(BangBarSettings.Key.githubUsername) private var username = ""
 
     var body: some View {
@@ -51,8 +51,6 @@ struct GitHubWidget: View {
         let username: String
         let isActive: Bool
     }
-
-    private var accentColor: Color { Color(hex: accentColorHex) }
 
     private var contributionGrid: some View {
         HStack(alignment: .top, spacing: 5) {

@@ -2,9 +2,7 @@ import SwiftUI
 
 struct CompanionWidget: View {
     @ObservedObject var service: CompanionService
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
-
-    private var accentColor: Color { Color(hex: accentColorHex) }
+    @Environment(\.panelTheme.accent) private var accentColor
 
     var body: some View {
         HStack(spacing: 10) {

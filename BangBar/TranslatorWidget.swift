@@ -6,7 +6,7 @@ struct TranslatorWidget: View {
     let isPanelExpanded: Bool
 
     @AppStorage(BangBarSettings.Key.translatorSourceIsRussian) private var sourceIsRussian = true
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
+    @Environment(\.panelTheme.accent) private var accentColor
     @State private var sourceText = ""
     @State private var translatedText = ""
     @State private var errorMessage: String?
@@ -14,7 +14,6 @@ struct TranslatorWidget: View {
     @State private var isTranslating = false
     @FocusState private var isInputFocused: Bool
 
-    private var accentColor: Color { Color(hex: accentColorHex) }
     private var sourceLanguage: Locale.Language { Locale.Language(identifier: sourceIsRussian ? "ru" : "en") }
     private var targetLanguage: Locale.Language { Locale.Language(identifier: sourceIsRussian ? "en" : "ru") }
 

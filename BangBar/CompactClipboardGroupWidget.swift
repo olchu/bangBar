@@ -2,9 +2,7 @@ import SwiftUI
 
 struct CompactClipboardGroupWidget: View {
     @ObservedObject var service: ClipboardHistoryService
-    @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
-
-    private var accentColor: Color { Color(hex: accentColorHex) }
+    @Environment(\.panelTheme.accent) private var accentColor
 
     var body: some View {
         GeometryReader { geo in
