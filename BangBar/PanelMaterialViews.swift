@@ -23,12 +23,22 @@ struct PanelBackground: View {
     let material: PanelMaterial
     let stripHeight: CGFloat
 
+    /// Over glass the dark band shows most, so there it starts right under the notch and fades sooner; the solid
+    /// black still covers the notch itself, or its edge would show.
+    private var solidHeight: CGFloat {
+        material == .liquidGlass ? max(stripHeight - PanelLayout.notchContentClearance, 0) : stripHeight
+    }
+
+    private var blendHeight: CGFloat {
+        material == .liquidGlass ? 24 : Self.stripBlend
+    }
+
     var body: some View {
         // An overlay, so the strip never sizes the background: the compact strip is shorter than strip plus blend.
         materialFill.overlay(alignment: .top) {
             VStack(spacing: 0) {
-                Color.black.frame(height: stripHeight)
-                Self.stripFade.frame(height: Self.stripBlend)
+                Color.black.frame(height: solidHeight)
+                Self.stripFade.frame(height: blendHeight)
             }
         }
     }
