@@ -261,6 +261,8 @@ enum BangBarSettings {
         static let moonCurrentLongitude = "moonCurrentLongitude"
         static let accentColorHex = "accentColorHex"
         static let accentFollowsArtwork = "accentFollowsArtwork"
+        static let panelMaterial = "panelMaterial"
+        static let panelGlowingOutline = "panelGlowingOutline"
         static let tintWalkingMan = "tintWalkingMan"
         static let panelActivationThreshold = "panelActivationThreshold"
         static let liveActivityPowerEnabled = "liveActivityPowerEnabled"
@@ -348,6 +350,8 @@ enum BangBarSettings {
             Key.moonLongitude: 28.9784,
             Key.accentColorHex: defaultAccentColorHex,
             Key.accentFollowsArtwork: false,
+            Key.panelMaterial: PanelMaterial.black.rawValue,
+            Key.panelGlowingOutline: false,
             Key.tintWalkingMan: true,
             Key.panelActivationThreshold: 0,
             Key.liveActivityPowerEnabled: true,
@@ -555,6 +559,14 @@ extension UserDefaults {
 
     @objc dynamic var accentFollowsArtwork: Bool {
         bool(forKey: BangBarSettings.Key.accentFollowsArtwork)
+    }
+
+    @objc dynamic var panelMaterial: String? {
+        string(forKey: BangBarSettings.Key.panelMaterial)
+    }
+
+    @objc dynamic var panelGlowingOutline: Bool {
+        bool(forKey: BangBarSettings.Key.panelGlowingOutline)
     }
 
     @objc dynamic var nowPlayingShowsOtherAudio: Bool {

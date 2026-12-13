@@ -6,6 +6,8 @@ struct NotchPanelShape: Shape {
 
     var bottomRadius: CGFloat = defaultBottomRadius
     var topEarInset: CGFloat = PanelLayout.panelTopEarInset
+    /// Without its top edge, for an outline that must not run along the top of the screen.
+    var closesTop = true
 
     func path(in rect: CGRect) -> Path {
         var p = Path()
@@ -36,8 +38,10 @@ struct NotchPanelShape: Shape {
             to: CGPoint(x: maxX, y: rect.minY),
             control: CGPoint(x: maxX - topRadius, y: rect.minY)
         )
-        p.addLine(to: CGPoint(x: minX, y: rect.minY))
-        p.closeSubpath()
+        if closesTop {
+            p.addLine(to: CGPoint(x: minX, y: rect.minY))
+            p.closeSubpath()
+        }
 
         return p
     }

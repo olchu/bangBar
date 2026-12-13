@@ -28,7 +28,7 @@ struct PanelContentView: View {
     @AppStorage(BangBarSettings.Key.showRemindersWidget) private var showRemindersWidget = true
     @AppStorage(BangBarSettings.Key.widgetOrder) private var widgetOrderRaw = BangBarSettings.defaultWidgetOrderRaw
     @AppStorage(BangBarSettings.Key.widgetPages) private var widgetPagesRaw = "{}"
-    @Environment(\.panelTheme.accent) private var accentColor
+    @Environment(\.panelTheme) private var theme
     @StateObject private var mirror = MirrorCameraService()
     @StateObject private var calendarEvents = CalendarEventService()
     @StateObject private var reminders = ReminderService()
@@ -39,7 +39,6 @@ struct PanelContentView: View {
     @StateObject private var dayPlans = DayPlanService.shared
     // @State, not @StateObject: only the widgets that show the time observe it, so its ticks skip the root body.
     @State private var panelClock = PanelClock()
-    private let panelBlack = Color(.sRGB, red: 0, green: 0, blue: 0, opacity: 1)
 
     var body: some View {
         let pages = activeWidgetPages()
@@ -52,7 +51,9 @@ struct PanelContentView: View {
             }
 
             ZStack {
-                panelBlack
+                // The compact strip lies within the black notch strip, so it skips the material (and Liquid Glass's
+                // backdrop) altogether; a collapsing panel keeps its material while it shrinks.
+                PanelBackground(material: state.isCompact ? .black : theme.material, stripHeight: state.topSafeInset)
                     .ignoresSafeArea()
 
                 if state.isCompact {
@@ -107,6 +108,13 @@ struct PanelContentView: View {
                         }
                         .opacity(state.contentVisible ? 1.0 : 0.0)
                         .allowsHitTesting(false)
+                }
+
+                if theme.glowingOutline, state.isExpanded {
+                    GlowingOutline(accent: theme.accent, stripHeight: state.topSafeInset)
+                        .opacity(state.contentVisible ? 1 : 0)
+                        .animation(.easeOut(duration: PanelLayout.contentFadeDuration), value: state.contentVisible)
+                        .zIndex(15)
                 }
 
                 if let progress = state.artworkHeroProgress {
@@ -273,7 +281,7 @@ struct PanelContentView: View {
         HStack(spacing: 6) {
             ForEach(0..<2, id: \.self) { page in
                 Circle()
-                    .fill(page == state.currentPage ? accentColor : Color.white.opacity(0.25))
+                    .fill(page == state.currentPage ? theme.accent : Color.white.opacity(0.25))
                     .frame(width: 5, height: 5)
             }
         }

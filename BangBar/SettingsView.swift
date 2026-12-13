@@ -48,6 +48,8 @@ struct SettingsView: View {
     @AppStorage(BangBarSettings.Key.accentColorHex) private var accentColorHex = BangBarSettings.defaultAccentColorHex
     @AppStorage(BangBarSettings.Key.tintWalkingMan) private var tintWalkingMan = true
     @AppStorage(BangBarSettings.Key.accentFollowsArtwork) private var accentFollowsArtwork = false
+    @AppStorage(BangBarSettings.Key.panelMaterial) private var panelMaterial = PanelMaterial.black
+    @AppStorage(BangBarSettings.Key.panelGlowingOutline) private var panelGlowingOutline = false
     @AppStorage(BangBarSettings.Key.panelActivationThreshold) private var panelActivationThreshold = 0
     @AppStorage(BangBarSettings.Key.liveActivityPowerEnabled) private var liveActivityPowerEnabled = true
     @AppStorage(BangBarSettings.Key.liveActivityAudioEnabled) private var liveActivityAudioEnabled = true
@@ -436,47 +438,23 @@ struct SettingsView: View {
         ) {
             SettingsCard {
                 VStack(spacing: 0) {
-                    HStack(spacing: 16) {
-                        Text("Player")
-                            .font(SettingsTheme.rowFont)
-                            .foregroundStyle(SettingsTheme.primaryText)
-
-                        Spacer()
-
-                        Picker("", selection: $preferredMusicPlayerRaw) {
-                            ForEach(MusicPlayer.allCases) { player in
-                                Text(player.title).tag(player.rawValue)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 230)
-                        .tint(accentColor)
-                        .environment(\.colorScheme, .dark)
-                    }
-                    .frame(height: 56)
+                    SettingsSegmentedRow(
+                        title: "Player",
+                        selection: $preferredMusicPlayerRaw,
+                        options: MusicPlayer.allCases.map(\.rawValue),
+                        label: { MusicPlayer(rawValue: $0)?.title ?? $0 },
+                        accentColor: accentColor
+                    )
 
                     SettingsDivider()
 
-                    HStack(spacing: 16) {
-                        Text("Bars")
-                            .font(SettingsTheme.rowFont)
-                            .foregroundStyle(SettingsTheme.primaryText)
-
-                        Spacer()
-
-                        Picker("", selection: $musicVisualizerModeRaw) {
-                            ForEach(MusicVisualizerMode.allCases) { mode in
-                                Text(mode.title).tag(mode.rawValue)
-                            }
-                        }
-                        .labelsHidden()
-                        .pickerStyle(.segmented)
-                        .frame(width: 230)
-                        .tint(accentColor)
-                        .environment(\.colorScheme, .dark)
-                    }
-                    .frame(height: 56)
+                    SettingsSegmentedRow(
+                        title: "Bars",
+                        selection: $musicVisualizerModeRaw,
+                        options: MusicVisualizerMode.allCases.map(\.rawValue),
+                        label: { MusicVisualizerMode(rawValue: $0)?.title ?? $0 },
+                        accentColor: accentColor
+                    )
 
                     SettingsDivider()
 
@@ -962,9 +940,46 @@ struct SettingsView: View {
         }
     }
 
+    private var selectedThemePreset: ThemePreset? {
+        ThemePreset.all.first {
+            $0.matches(material: panelMaterial, glowingOutline: panelGlowingOutline,
+                       accentHex: accentColorHex, accentFollowsArtwork: accentFollowsArtwork)
+        }
+    }
+
     private func appearanceCard(accentColor: Color) -> some View {
         SettingsCard {
             VStack(spacing: 0) {
+                VStack(alignment: .leading, spacing: 14) {
+                    SettingsRowLabel(title: "Theme", subtitle: "Sets the material, outline and accent below at once")
+                    ThemePresetPicker(selectedPreset: selectedThemePreset, selectionColor: accentColor) { preset in
+                        preset.apply()
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.vertical, 16)
+
+                SettingsDivider()
+
+                SettingsSegmentedRow(
+                    title: "Material",
+                    selection: $panelMaterial,
+                    options: PanelMaterial.allCases,
+                    label: \.title,
+                    width: 300,
+                    accentColor: accentColor
+                )
+
+                SettingsDivider()
+                SettingsToggleRow(
+                    title: "Glowing outline",
+                    subtitle: "The panel's edge glows in the accent color",
+                    isOn: $panelGlowingOutline,
+                    accentColor: accentColor
+                )
+
+                SettingsDivider()
+
                 HStack(spacing: 14) {
                     Text("Accent color")
                         .font(SettingsTheme.rowFont)
@@ -2371,6 +2386,37 @@ struct SettingsRowLabel: View {
                 .fixedSize(horizontal: false, vertical: true)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+}
+
+struct SettingsSegmentedRow<Value: Hashable>: View {
+    let title: String
+    @Binding var selection: Value
+    let options: [Value]
+    let label: (Value) -> String
+    var width: CGFloat = 230
+    let accentColor: Color
+
+    var body: some View {
+        HStack(spacing: 16) {
+            Text(title)
+                .font(SettingsTheme.rowFont)
+                .foregroundStyle(SettingsTheme.primaryText)
+
+            Spacer()
+
+            Picker("", selection: $selection) {
+                ForEach(options, id: \.self) { option in
+                    Text(label(option)).tag(option)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.segmented)
+            .frame(width: width)
+            .tint(accentColor)
+            .environment(\.colorScheme, .dark)
+        }
+        .frame(height: 56)
     }
 }
 

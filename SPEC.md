@@ -455,7 +455,7 @@ When the playing app is a scriptable browser, Now Playing shows the playing page
 18. ✅ Now Playing shows audio from browsers and media players — see "Audio From Other Apps".
 19. 🚧 File Shelf with AirDrop — in progress (December 2026). See "FileShelf" below.
 20. ⬜ The rest of the competitive roadmap — see "Competitive Roadmap (December 2026)" below.
-21. ⬜ Panel themes — see "Panel Themes" below.
+21. ✅ Panel themes, phase 1 — see "Panel Themes" below. Phase 2 waits for the Dynamic Island hardware.
 
 ### FileShelf
 
@@ -1555,6 +1555,8 @@ From a comparison with NotchNook, Alcove, Boring Notch, DynamicLake, Atoll, MewN
 ### AI agent status in the notch
 
 - Extend the AI Usage widget to show what Claude Code and Codex are doing: working, waiting for input or approval, finished. A notice grows out of the notch when an agent needs attention; clicking it brings its terminal to the front.
+- **Behind a toggle, off by default.** Many people already watch their agents in another app (the user does); two indicators of the same thing would be noise. Settings › Widgets › AI Usage gets the switch.
+- Next task after Panel Themes phase 1 (decided December 13, 2026).
 - Fed by Claude Code hooks writing a small status file, so no private API is involved. NotchNook Pro (agent approvals), Notchy (AI usage) and MacNotch (AI coding monitoring) are moving the same way; BangBar already has the AI Usage base.
 
 ### Distribution through Homebrew
@@ -1569,13 +1571,13 @@ From a comparison with NotchNook, Alcove, Boring Notch, DynamicLake, Atoll, MewN
 
 ## Panel Themes
 
-**Status:** ⬜ Planned (December 2026), not started. Ideas collected; phase 1 is the proposed start.
+**Status:** ✅ Phase 1 implemented (December 2026): steps 1 and 2 below. Phase 2 (the Island shape) and the other directions are still open.
 
 **The constraint behind every theme:** the hardware notch is always black. A panel around it in any other color or material makes the notch read as a hole in the panel. That is why NotchNook and Alcove default to black, and why glass themes elsewhere (NotchNook Pro, DynamicLake) keep the strip at the notch black and blend into the material below it. Every non-black theme here does the same: the top strip (`PanelState.topSafeInset`) stays black and the material starts under it with a short gradient.
 
 **Today:** one look, pure sRGB black (`PanelContentView.panelBlack`, `Color.black` in `NotchNotice` and `PanelTopBar`) and one accent color read directly through `@AppStorage(accentColorHex)` in 23 files.
 
-**Foundation: `PanelTheme`.** One value type that every widget, notice and the top bar read through the SwiftUI environment instead of `@AppStorage` and hard-coded black: background material, top-strip treatment, accent (fixed or adaptive), edge, corner radii, type style, density. Settings store the chosen preset plus overrides. The notch notices (`NotchNoticeCenter`) and the compact strip use the same theme so nothing at the notch looks different from the panel.
+**Foundation: `PanelTheme`.** One value type that every widget, notice and the top bar read through the SwiftUI environment instead of `@AppStorage` and hard-coded black: background material, top-strip treatment, accent (fixed or adaptive), edge, corner radii, type style, density. Settings store each value on its own; the selected preset is the one whose values match. The notch notices (`NotchNoticeCenter`) and the compact strip use the same theme so nothing at the notch looks different from the panel.
 
 **Directions:**
 
@@ -1604,10 +1606,21 @@ From a comparison with NotchNook, Alcove, Boring Notch, DynamicLake, Atoll, MewN
    - Density: compact or roomy.
    - Panel opacity in percent (NotchNook has it).
 
-**Step 1 — foundation and accent from the artwork (🚧 in progress):**
+**Step 1 — foundation and accent from the artwork (✅ implemented):**
 - `PanelTheme` (for now just the accent color) goes into the SwiftUI environment as `\.panelTheme`. Every view hosted in the panel and the notch notices reads `theme.accent` instead of `@AppStorage(accentColorHex)`. Windows outside the panel (Settings, Tasks, the reminder and countdown editors) keep the fixed accent: the theme dresses the notch, not the app's windows. The terminal's cursor accent comes from the theme when it opens.
 - `PanelThemeService` (owned by `HoverPanel`) publishes the theme: the fixed accent, or, when **Accent from artwork** is on (Settings › Appearance, `accentFollowsArtwork`, default off), the artwork color of the current track. It watches the two settings through KVO and the Now Playing artwork; a new color is published only when it changes, and the panel animates between colors.
 - `ArtworkPalette` finds the artwork color off the main thread: the artwork drawn at 32×32, pixels too grey or too dark to be an accent skipped, hues binned and weighted by saturation × brightness, the strongest bin averaged. The result is lifted to at least 0.45 saturation and 0.75 brightness so it reads on black. Artwork without such a color (black and white, near-grey) keeps the fixed accent, as does no track or no artwork. A paused track keeps its color.
+
+**Step 2 — materials, glowing outline, presets (✅ implemented):**
+- `PanelTheme` gains `material` (`PanelMaterial`: black, Liquid Glass, graphite) and `glowingOutline`. Settings › Appearance stores them as `panelMaterial` (default black) and `panelGlowingOutline` (default off); `PanelThemeService` publishes them with the accent.
+- **Materials**, drawn under the panel's content inside `NotchPanelShape`, also while it collapses; the compact strip draws plain black, which also spares it Liquid Glass's backdrop:
+  - Black: today's pure black.
+  - Liquid Glass: SwiftUI `glassEffect(.regular)` with black at 0.45 over it. Tried on a transparent `NSPanel` over the desktop: plain glass is too light for widgets made for a dark surface, a black glass tint (`.tint`) lightens instead of darkening, and the classic HUD blur is light grey; glass under black 0.45 stays dark and readable while the desktop shows through.
+  - Graphite: a dark grey (`#161618`).
+  - The notch strip (`PanelState.topSafeInset`) stays black in every material and blends into the material over 14 pt below it. The compact strip and the notch notices are within that strip and stay black.
+- **Glowing outline**: the panel's sides and bottom (`NotchPanelShape` without its top edge) stroked in the accent, with wider, fainter strokes stacked under it for the glow (not a blur, which would redraw on every frame of the panel's spring), all inside the panel's clip; it fades in under the notch strip, so no line runs along the top of the screen. Expanded panel only.
+- **Scroll fades**: the Day Plans and Habits lists fade their rows out with a mask instead of painting black over them, so the fade works on any material.
+- **Presets** in Settings › Appearance › Theme, each a thumbnail (a small notch panel in its material, accent and outline) that sets all four values at once: Midnight (black, red, no outline; today's look), Ocean (Liquid Glass, teal `#2EC4B6`), Neon (black, violet `#B14EFF`, outline), Monochrome (graphite, light grey `#D1D1D6`), Artwork (black, outline, accent from the artwork; it keeps the user's own accent as the fallback for when nothing plays, so it sets three values, not four). The thumbnail of the preset matching the current values is selected; after changing a single value none is, and the four controls below show the custom choice: Material (segmented), Glowing outline, Accent color, Accent from artwork.
 
 **Phase 1 (proposed):** `PanelTheme` in the environment; materials Black / Liquid Glass / Graphite; the artwork accent mode; the glowing outline; four or five presets with thumbnails in Settings › Appearance. No private API, no third-party code.
 

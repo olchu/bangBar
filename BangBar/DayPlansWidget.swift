@@ -55,15 +55,7 @@ struct DayPlansWidget: View {
                         alignment: .top
                     )
                     .clipped()
-                    .overlay(alignment: .bottom) {
-                        LinearGradient(
-                            colors: [.clear, .black.opacity(0.82)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                        .frame(height: 16)
-                        .allowsHitTesting(false)
-                    }
+                    .bottomScrollFade(height: 16)
                 }
             }
         }

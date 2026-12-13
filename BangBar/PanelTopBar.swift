@@ -70,7 +70,6 @@ struct PanelTopBar: View {
         }
         .frame(width: width, alignment: .center)
         .frame(height: height)
-        .background(Color.black)
         .contentShape(.rect)
     }
 

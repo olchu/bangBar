@@ -98,3 +98,16 @@ struct ShelfCardFrame<Content: View>: View {
             }
     }
 }
+
+extension View {
+    /// Fades the bottom rows out by masking them rather than painting black over them, so it works on any material.
+    func bottomScrollFade(height: CGFloat) -> some View {
+        mask {
+            VStack(spacing: 0) {
+                Color.black
+                LinearGradient(colors: [.black, .black.opacity(0.18)], startPoint: .top, endPoint: .bottom)
+                    .frame(height: height)
+            }
+        }
+    }
+}
