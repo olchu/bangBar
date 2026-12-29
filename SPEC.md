@@ -24,7 +24,9 @@ The panel background is pure sRGB black (`0,0,0`) inside the clipped notch shape
 
 ### Expanded → Hidden
 
-- The reverse of opening: content fades out in 0.1 s (`PanelLayout.contentFadeDuration`), then the black shape shrinks toward the top edge (`PanelLayout.collapseAnimation`, 0.22 s ease-in-out, no spring) to the notch's width (`PanelState.collapsedScale`), where it disappears into the notch; it stays opaque and only fades in the last 0.08 s (`collapseFadeAnimation`). On displays without a notch it shrinks to 0.22 and fades.
+- The reverse of opening: content fades out in 0.1 s (`PanelLayout.contentFadeDuration`), then the black shape shrinks toward the top edge (`PanelLayout.collapseDuration`, 0.22 s ease-in-out, no spring) to the notch's width (`HoverPanel.collapsedScale(on:)`), where it disappears into the notch; it stays opaque and only fades in the last 0.08 s (`collapseFadeDuration`). On displays without a notch it shrinks to 0.22 and fades.
+- Opening and collapsing are Core Animation animations of `PanelScalingView`, which holds the panel's SwiftUI views; an interrupted one continues from what is on screen. Animating the scale in SwiftUI laid out every widget on every display frame.
+- The hidden window keeps the open size, so the next opening does not lay the widgets out twice; on displays without a notch the hover trigger zone uses `HoverPanel.hoverTriggerWidth`, the strip's width.
 - The window frame does not shrink during the collapse, so the window and the SwiftUI scale never animate against each other (that read as a grey ghost sliding into the notch). The window ignores mouse events until it is ordered out after `hideDelay` or reopened.
 - The widgets stay hidden while the panel collapses, so closing from Clipboard History or the terminal never shows them through the fading content.
 
@@ -114,9 +116,12 @@ Album artwork should read visually as one continuous element between compact and
 
 ### Component Structure
 
-- `PanelContentView` is the thin composition root for the visible panel:
+- The panel is layered, bottom to top: `PanelBackdropView` (material, edges, compact strip content, artwork hero), `PanelContentView` (widgets, other surfaces, top bar), `PanelNotchFrame` (glass only), the AppKit terminal. Each is a hosting view of its own.
+- `PanelContentView` outlives closing and the compact strip. Behind the strip `PanelScalingView` hides it and keeps its size, so widgets are neither rebuilt nor laid out while the window resizes. Widgets must therefore stop their work when `isActive` / `isPanelContentVisible` turns false rather than rely on `onDisappear`.
+- Whatever changes by itself every second or two sits in a `PanelIsland` (a hosting view of its own) or in Core Animation layers, and reads an object separate from its service: `PomodoroCountdown`, `PlaybackPosition`, `MetricHistory`, `ArtworkHeroFlight`. Otherwise each tick lays out the whole panel.
+- `PanelContentView` is the thin composition root for the expanded panel:
   - owns shared runtime state used by the panel surface (`MirrorCameraService`, `CalendarEventService`, current time timer);
-  - chooses compact vs expanded content;
+  - chooses the shown surface and widget page;
   - wires panel-level animation, clipping, opacity, and hover-driven lifecycle hooks.
 - Panel constants and observable panel animation state live in `PanelLayout.swift`.
 - Widget implementations are split by responsibility:
@@ -180,11 +185,14 @@ Album artwork should read visually as one continuous element between compact and
 - Image file URLs are read and normalized to PNG before storage. Re-copying a stored single image writes the image back to the pasteboard; copying a group uses file URLs.
 - Content is fingerprinted with SHA-256. An identical text or image payload is deduplicated and moved to the newest position instead of retaining duplicate history entries.
 - Image payloads are read from the pasteboard on main (NSPasteboard is not documented as thread-safe, and reading at poll time keeps the text fallback and never loses a copy). Fingerprint hashing, PNG normalization and the file write run on `imageProcessingQueue`; a payload matching the last stable fingerprint is dropped there before any encoding. Adopting the current content as already seen (launch, after suspension, suppressed changes) also hashes images off main.
-- `index.json` and `groups.json` are written together on a background serial queue, debounced by 300 ms, from a snapshot taken on main; the last snapshot wins. A pending write is flushed synchronously on app termination.
+- `ClipboardIndexStore` writes on a background serial queue, debounced by 300 ms, from a snapshot taken on main; the last snapshot wins.
+- A copy, a pin or an eviction appends one line to `index-journal.jsonl` instead of rewriting `index.json` with every text in the history. The journal is folded into `index.json` by the first save after a launch, when it outgrows both 256 KB and `index.json`, and synchronously on app termination (older versions read only `index.json`). A last line cut short by a crash is ignored.
+- Removing an item or a group and clearing the history rewrite `index.json` at once and delete the journal, so removed text does not stay on disk.
 - History is stored under Application Support in `BangBar/ClipboardHistory/`:
   - `index.json` stores item metadata and text payloads;
   - `groups.json` stores image-group metadata;
-  - `Images/` stores normalized PNG payloads.
+  - `Images/` stores normalized PNG payloads;
+  - `Thumbnails/` stores small copies of the images for the cards, made after capture or when first shown and removed with their image.
 - The legacy `clipboard-history.json` format is migrated on load.
 - History is limited to 200 items and 20 MB per item. A user-selectable total storage limit of 50, 100, 250, or 500 MB defaults to 100 MB; oldest entries and their image files are removed when a limit is exceeded.
 - Current storage usage is published for Settings. Clear History removes unpinned items, image files, and groups while preserving pinned cards.
@@ -344,7 +352,7 @@ A full terminal inside the expanded panel, the third panel-level surface next to
 - Spotify does not show the favorite corner because its AppleScript API does not expose library favorite state or mutation.
 - Title truncates with `…` if too long.
 - Progress bar updates every second via local tick timer (no extra AppleScript calls).
-- All AppleScript runs through `AppleScriptRunner` (`/usr/bin/osascript` via `Process`, off the main thread), never `NSAppleScript`.
+- All AppleScript runs through `AppleScriptRunner` (`/usr/bin/osascript` via `Process`, off the main thread), never `NSAppleScript`. `AppleScriptSession` keeps an interactive osascript alive between scripts (up to two idle, closed after about a minute), since launching one costs about 90 ms; a session is dropped after any error, and a script that may have run is never sent twice.
 - Refreshes are event-driven: `com.apple.Music.playerInfo` / `com.spotify.client.PlaybackStateChanged` distributed notifications (observed with `.deliverImmediately`, because AppKit suspends them for an inactive menu bar app) and player launch/quit trigger a refresh, coalesced over 200 ms because players post bursts. Polling is only a fallback: every 10 s while the expanded widget is visible, every 30 s otherwise. The last active player is queried first.
 - Each refresh runs a cheap state script (track ID, title, artist, state, position, duration, shuffle, repeat). The details script (favorite lookup through the library and Music artwork export to `/tmp/bangbar_artwork.png`) runs only when the track changes or after a favorite command. Right after a track change the player may not have the artwork yet: an empty artwork result is not cached, and details are re-fetched after 1 s, up to 3 times per track (sharing the coalesced notification poll). The iTunes Search fallback runs only on the last attempt.
 - Player commands update controls optimistically and request an immediate refresh without a fixed delay. Each command bumps a generation counter; a refresh that started before the command, or while any command is still running, is discarded so it cannot flip an optimistic toggle back. Commands run on one serial queue, in the order they were issued.
@@ -674,6 +682,13 @@ Changing a setting while the timer is idle updates the displayed time immediatel
 - Enabled/disabled via "Focus Timer" toggle in Settings
 
 ---
+
+### Day Plans storage
+
+- Plans live in one `plans.json`, in iCloud Drive when it is available, shared by every Mac running the app.
+- An unfinished plan moves to the current day in memory only. The move is never saved by itself: at midnight every Mac would write the file at once, and the copy that won in iCloud reopened plans completed on another Mac.
+- Each plan stores `modifiedAt`, its last change by the user, and the file lists deleted plans for 180 days. When the file changes on disk, and for every unresolved iCloud conflict version, copies are merged plan by plan and the latest change wins (`DayPlanData.merging`). Copies saved by older app versions have no change dates; there a completed plan stays completed.
+- Conflict versions are marked resolved only after the merged file is saved.
 
 ### RemindersWidget
 
@@ -1467,7 +1482,7 @@ Priority: **P1** — real cost or fragility users can hit; **P2** — duplicatio
 
 7. ~~P1 — Now Playing polling.~~ Done: event-driven refresh, cheap state script, details only on track change.
 8. ~~P1 — Root panel view re-renders on every service tick.~~ Done: the root holds the services as plain `let`, clipboard controls in `PanelTopBar` observe `ClipboardHistoryService` themselves (only while the history is shown), visualizer levels live in `LiveAudioLevels` observed only by the compact bars, the panel clock is held in `@State` and read through `PanelClockReader` only by Clock, Moon and Countdown (Clock refreshes calendar events from its own date change), and both pages are computed from one settings decode per body. Remaining: services are still `ObservableObject`, so a widget re-renders on any published change of its service; moving to `@Observable` would make tracking per property.
-9. ~~P1 — Clipboard copies do heavy work on the main thread.~~ Done: image hashing off main, debounced background index writes. Remaining (P3): text payloads still live inside `index.json`; storing them in files like images would shrink each write.
+9. ~~P1 — Clipboard copies do heavy work on the main thread.~~ Done: image hashing off main, debounced background index writes. Each copy appends to a journal instead of rewriting `index.json`.
 10. **P2 — Synchronous startup and open-path work.** Clipboard history load checks up to 200 image files and rewrites both indexes even when nothing was pruned; `DayPlanService.shared` reads iCloud Drive synchronously (blocks if the file is evicted); `CalendarEventService.start()` runs EventKit queries on the main thread 1–2× per panel open; the health monitor writes a checkpoint file on every hover-open; services for disabled widgets are created anyway.
     - Fix: save only if load pruned something; load in the background; call only `refreshIfNeeded` and fetch EventKit off the main thread; throttle checkpoints or write them in the background; create services lazily per enabled widget.
 11. **P3 — `AppDelegate.evaluateHover` on every system-wide mouse move** queries screens and defaults and, in compact mode, builds a `NotchPanelShape` path; inside the panel it runs twice per move. Return early when the pointer is well below the top edge and the panel is hidden.

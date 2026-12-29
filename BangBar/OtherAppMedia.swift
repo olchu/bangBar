@@ -402,19 +402,46 @@ nonisolated enum WebMediaLookup {
         return metaTags(in: String(decoding: data, as: UTF8.self))
     }
 
+    private static let metaAttributePattern = try! NSRegularExpression(
+        pattern: #"([a-zA-Z:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')"#
+    )
+
     /// The first value per name wins, so head tags win over any in the body.
     private static func metaTags(in html: String) -> [String: String] {
         var tags: [String: String] = [:]
-        for tag in html.matches(of: /(?i)<meta\s[^>]*>/) {
+        for tag in metaElements(in: html) {
             var attributes: [String: String] = [:]
-            for attribute in tag.output.matches(of: /([a-zA-Z:-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/) {
-                attributes[attribute.output.1.lowercased()] = String(attribute.output.2 ?? attribute.output.3 ?? "")
+            for match in metaAttributePattern.matches(in: tag, range: NSRange(tag.startIndex..., in: tag)) {
+                let group = { Range(match.range(at: $0), in: tag).map { String(tag[$0]) } }
+                guard let name = group(1) else { continue }
+                attributes[name.lowercased()] = group(2) ?? group(3) ?? ""
             }
             guard let name = (attributes["property"] ?? attributes["name"])?.lowercased(), tags[name] == nil,
                   let content = attributes["content"].map(decodeEntities), !content.isEmpty else { continue }
             tags[name] = content
         }
         return tags
+    }
+
+    /// Every `<meta …>`, found over the bytes: a regular expression takes many times longer on a page of a few hundred KB.
+    private static func metaElements(in html: String) -> [String] {
+        let whitespace = Set(" \t\n\r\u{0B}\u{0C}".utf8)
+        return ContiguousArray(html.utf8).withUnsafeBufferPointer { bytes in
+            var elements: [String] = []
+            guard let start = bytes.baseAddress else { return elements }
+            let end = start + bytes.count
+            var position = start
+            while let opening = memchr(position, Int32(UInt8(ascii: "<")), end - position)?.assumingMemoryBound(to: UInt8.self) {
+                position = UnsafePointer(opening) + 1
+                guard end - position > 4, strncasecmp(UnsafeRawPointer(position).assumingMemoryBound(to: CChar.self), "meta", 4) == 0,
+                      whitespace.contains(position[4]) else { continue }
+                guard let closing = memchr(position, Int32(UInt8(ascii: ">")), end - position)?.assumingMemoryBound(to: UInt8.self)
+                else { break }
+                elements.append(String(decoding: UnsafeBufferPointer(start: opening, count: closing - opening + 1), as: UTF8.self))
+                position = UnsafePointer(closing)
+            }
+            return elements
+        }
     }
 
     private static func decodeEntities(_ text: String) -> String {

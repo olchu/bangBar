@@ -139,14 +139,18 @@ enum PanelLayout {
 
     /// The expanded panel's SwiftUI content is drawn at this scale, anchored to the top edge.
     static let expandedPanelScale: CGFloat = 0.955
-    static let expansionSpring = Animation.spring(response: 0.35, dampingFraction: 0.66)
+    static let expansionResponse: TimeInterval = 0.35
+    static let expansionDamping: CGFloat = 0.66
+    /// The crossfade between the compact strip and the expanded panel.
+    static let compactSwitchAnimation = Animation.timingCurve(0.25, 0.1, 0.25, 1, duration: 0.25)
     /// How fast the panel's content (and the AppKit terminal with it) fades when the panel closes.
     static let contentFadeDuration: TimeInterval = 0.1
     /// The hidden panel's scale where there is no notch to collapse into.
     static let hiddenPanelScale: CGFloat = 0.22
-    static let collapseAnimation = Animation.easeInOut(duration: 0.22)
-    static let collapseFadeAnimation = Animation.easeIn(duration: 0.08).delay(0.16)
-    /// AppKit content over the panel (the terminal) waits this long for `expansionSpring` to settle.
+    static let collapseDuration: TimeInterval = 0.22
+    static let collapseFadeDelay: TimeInterval = 0.16
+    static let collapseFadeDuration: TimeInterval = 0.08
+    /// AppKit content over the panel (the terminal) waits this long for the expansion's spring to settle.
     static let expansionSpringSettleDelay: TimeInterval = 0.3
 
     static let terminalDefaultWidth = 860
@@ -219,6 +223,11 @@ enum PanelSurface {
     case terminal
 }
 
+/// Separate from the panel's state, so a frame of the flight re-renders only the artwork.
+final class ArtworkHeroFlight: ObservableObject {
+    @Published fileprivate(set) var progress: CGFloat = 0
+}
+
 final class PanelState: ObservableObject {
     enum CompactContent {
         case nowPlaying
@@ -233,12 +242,26 @@ final class PanelState: ObservableObject {
     @Published var compactArtworkRevealAllowed = true
     @Published var compactIndicatorRevealAllowed = true
     @Published var compactArtworkRevealAnimated = true
-    @Published var artworkHeroProgress: CGFloat?
+    let artworkHero = ArtworkHeroFlight()
+    @Published private(set) var isArtworkHeroShown = false
+    /// The hero stands in for the expanded artwork until it lands on it.
+    @Published private(set) var artworkHeroCoversWidget = false
+    /// 0 at the compact artwork, 1 at the expanded one, nil without a hero.
+    var artworkHeroProgress: CGFloat? {
+        get { isArtworkHeroShown ? artworkHero.progress : nil }
+        set {
+            if let newValue, artworkHero.progress != newValue { artworkHero.progress = newValue }
+            // Assigned only on change: every assignment re-renders the whole panel, and this runs on every frame.
+            if isArtworkHeroShown != (newValue != nil) { isArtworkHeroShown = newValue != nil }
+            let coversWidget = newValue.map { $0 < 0.995 } ?? false
+            if artworkHeroCoversWidget != coversWidget { artworkHeroCoversWidget = coversWidget }
+        }
+    }
+    /// The panel last opened out of the compact strip, whose content its own crossfades with.
+    var opensFromCompact = false
     /// A notice beside the notch is showing in the compact strip's place.
     @Published var compactContentCovered = false
     @Published var surface = PanelSurface.widgets
-    /// The scale of the hidden panel: the notch's width, so a collapse ends inside the notch.
-    @Published var collapsedScale = PanelLayout.hiddenPanelScale
     @Published var clipboardFilter: ClipboardHistoryFilter = .all
     /// A file drag from another app is over the panel; the file shelf shows its drop targets.
     @Published var isFileDropActive = false

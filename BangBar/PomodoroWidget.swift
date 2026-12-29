@@ -1,32 +1,12 @@
+import Combine
 import SwiftUI
 
 struct PomodoroWidget: View {
-    @ObservedObject var
-    service: PomodoroService
-    @Environment(\.panelTheme.accent) private var accentColor
-
-    private let tickCount = 72
-    private let outerRadius: CGFloat = 51
-
-    private var pomodoroInCycle: Int {
-        let rounds = service.pomodorosBeforeLongBreak
-        if service.sessionType == .work {
-            return service.completedPomodoros % rounds + 1
-        }
-        let mod = service.completedPomodoros % rounds
-        return mod == 0 ? rounds : mod
-    }
+    @ObservedObject var service: PomodoroService
+    let isActive: Bool
 
     var body: some View {
         ZStack {
-            PomodoroTickRing(
-                activeTicks: service.activeTicks(of: tickCount),
-                tickCount: tickCount,
-                outerRadius: outerRadius,
-                accentColor: accentColor
-            )
-            .allowsHitTesting(false)
-
             Button(action: service.togglePlayPause) {
                 Color.clear
                     .frame(width: PanelLayout.pomodoroWidgetWidth, height: PanelLayout.pomodoroWidgetWidth)
@@ -34,32 +14,8 @@ struct PomodoroWidget: View {
             }
             .buttonStyle(.plain)
 
-            VStack(spacing: 3) {
-                HStack(spacing: 4) {
-                    Circle()
-                        .fill(service.isRunning ? accentColor : accentColor.opacity(0.45))
-                        .frame(width: 5, height: 5)
-
-                    Text(service.sessionLabel.uppercased())
-                        .font(.system(size: 9, weight: .semibold, design: .rounded))
-                        .foregroundStyle(service.isRunning ? accentColor : accentColor.opacity(0.45))
-                }
-
-                Text(service.timeString)
-                    .font(.system(size: 26, weight: .bold, design: .rounded))
-                    .foregroundStyle(.white.opacity(service.isRunning ? 0.94 : 0.52))
-                    .monospacedDigit()
-                    .lineLimit(1)
-
-                Text("\(pomodoroInCycle) / \(service.pomodorosBeforeLongBreak)")
-                    .font(.system(size: 9, weight: .medium, design: .rounded))
-                    .foregroundStyle(.white.opacity(0.5))
-                    .padding(.horizontal, 7)
-                    .padding(.vertical, 2)
-                    .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 1))
-                    .offset(y: 2)
-            }
-            .allowsHitTesting(false)
+            PomodoroFace(service: service, isActive: isActive)
+                .allowsHitTesting(false)
 
             Button(action: service.reset) {
                 Image(systemName: "arrow.counterclockwise")
@@ -92,6 +48,113 @@ struct PomodoroWidget: View {
     }
 }
 
+/// The ring and the time within it.
+private struct PomodoroFace: View {
+    @ObservedObject var service: PomodoroService
+    let isActive: Bool
+    @Environment(\.panelTheme.accent) private var accentColor
+
+    private let tickCount = 72
+    private let outerRadius: CGFloat = 51
+
+    private var pomodoroInCycle: Int {
+        let rounds = service.pomodorosBeforeLongBreak
+        if service.sessionType == .work {
+            return service.completedPomodoros % rounds + 1
+        }
+        let mod = service.completedPomodoros % rounds
+        return mod == 0 ? rounds : mod
+    }
+
+    var body: some View {
+        ZStack {
+            PomodoroProgressReader(service: service, tickCount: tickCount, isActive: isActive) { activeTicks in
+                PomodoroTickRing(
+                    activeTicks: activeTicks,
+                    tickCount: tickCount,
+                    outerRadius: outerRadius,
+                    accentColor: accentColor
+                )
+            }
+
+            VStack(spacing: 3) {
+                HStack(spacing: 4) {
+                    Circle()
+                        .fill(service.isRunning ? accentColor : accentColor.opacity(0.45))
+                        .frame(width: 5, height: 5)
+
+                    Text(service.sessionLabel.uppercased())
+                        .font(.system(size: 9, weight: .semibold, design: .rounded))
+                        .foregroundStyle(service.isRunning ? accentColor : accentColor.opacity(0.45))
+                }
+
+                PomodoroTimeText(text: "00:00", isRunning: service.isRunning)
+                    .hidden()
+                    .frame(maxWidth: .infinity)
+                    .overlay {
+                        PanelIsland(takesClicks: false) {
+                            // Behind the compact strip the widget lives on, but does not tick.
+                            if isActive {
+                                PomodoroTimeReader(service: service, countdown: service.countdown)
+                            } else {
+                                PomodoroTimeText(text: service.timeString, isRunning: service.isRunning)
+                            }
+                        }
+                    }
+
+                Text("\(pomodoroInCycle) / \(service.pomodorosBeforeLongBreak)")
+                    .font(.system(size: 9, weight: .medium, design: .rounded))
+                    .foregroundStyle(.white.opacity(0.5))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 2)
+                    .overlay(Capsule().stroke(Color.white.opacity(0.2), lineWidth: 1))
+                    .offset(y: 2)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+}
+
+private struct PomodoroTimeReader: View {
+    @ObservedObject var service: PomodoroService
+    @ObservedObject var countdown: PomodoroCountdown
+
+    var body: some View {
+        PomodoroTimeText(text: service.timeString, isRunning: service.isRunning)
+    }
+}
+
+private struct PomodoroTimeText: View {
+    let text: String
+    let isRunning: Bool
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 26, weight: .bold, design: .rounded))
+            .foregroundStyle(.white.opacity(isRunning ? 0.94 : 0.52))
+            .monospacedDigit()
+            .lineLimit(1)
+    }
+}
+
+/// Reads the countdown in whole ticks rather than progress, so a passing second leaves the rings, and the compact
+/// ring's shadow, untouched until the next tick lights up.
+private struct PomodoroProgressReader<Ring: View>: View {
+    @ObservedObject var service: PomodoroService
+    let tickCount: Int
+    var isActive = true
+    @ViewBuilder let ring: (_ activeTicks: Int) -> Ring
+    @State private var activeTicks: Int?
+
+    var body: some View {
+        ring(activeTicks ?? service.activeTicks(of: tickCount))
+            .onReceive(isActive ? service.countdown.$secondsRemaining.eraseToAnyPublisher() : Empty().eraseToAnyPublisher()) { secondsRemaining in
+                let ticks = service.activeTicks(of: tickCount, secondsRemaining: secondsRemaining)
+                if ticks != activeTicks { activeTicks = ticks }
+            }
+    }
+}
+
 struct CompactPomodoroWidget: View {
     @ObservedObject var service: PomodoroService
     @Environment(\.panelTheme.accent) private var accentColor
@@ -106,11 +169,14 @@ struct CompactPomodoroWidget: View {
 
             HStack {
                 VStack(alignment: .center, spacing: 1) {
-                    Text(service.timeString)
-                        .font(.system(size: 10, weight: .bold, design: .rounded))
-                        .foregroundStyle(.white.opacity(service.isRunning ? 0.95 : 0.56))
-                        .monospacedDigit()
-                        .lineLimit(1)
+                    CompactPomodoroTimeText(text: "00:00", isRunning: service.isRunning)
+                        .hidden()
+                        .frame(maxWidth: .infinity)
+                        .overlay {
+                            PanelIsland(takesClicks: false) {
+                                CompactPomodoroTimeReader(service: service, countdown: service.countdown)
+                            }
+                        }
 
                     Text(service.sessionLabel)
                         .font(.system(size: 9, weight: .bold, design: .rounded))
@@ -122,11 +188,9 @@ struct CompactPomodoroWidget: View {
 
                 Spacer(minLength: 56)
 
-                CompactPomodoroProgressRing(
-                    activeTicks: service.activeTicks(of: tickCount),
-                    accentColor: accentColor,
-                    tickCount: tickCount
-                )
+                PomodoroProgressReader(service: service, tickCount: tickCount) { activeTicks in
+                    CompactPomodoroProgressRing(activeTicks: activeTicks, accentColor: accentColor, tickCount: tickCount)
+                }
                 .frame(width: iconSize, height: iconSize)
                 .shadow(color: accentColor.opacity(0.22), radius: 5)
                 .opacity(hasEnoughSpace ? 1.0 : 0.0)
@@ -138,11 +202,32 @@ struct CompactPomodoroWidget: View {
     }
 }
 
+private struct CompactPomodoroTimeReader: View {
+    @ObservedObject var service: PomodoroService
+    @ObservedObject var countdown: PomodoroCountdown
+
+    var body: some View {
+        CompactPomodoroTimeText(text: service.timeString, isRunning: service.isRunning)
+    }
+}
+
+private struct CompactPomodoroTimeText: View {
+    let text: String
+    let isRunning: Bool
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 10, weight: .bold, design: .rounded))
+            .foregroundStyle(.white.opacity(isRunning ? 0.95 : 0.56))
+            .monospacedDigit()
+            .lineLimit(1)
+    }
+}
+
 private extension PomodoroService {
-    /// Rings take whole ticks rather than progress, so the per-second countdown leaves them, and the compact
-    /// ring's shadow, untouched until the next tick lights up.
-    func activeTicks(of tickCount: Int) -> Int {
-        (0..<tickCount).count(where: { Double($0) / Double(tickCount) < progress })
+    func activeTicks(of tickCount: Int, secondsRemaining: Int? = nil) -> Int {
+        let progress = progress(secondsRemaining: secondsRemaining ?? self.secondsRemaining)
+        return (0..<tickCount).count(where: { Double($0) / Double(tickCount) < progress })
     }
 }
 
@@ -153,15 +238,34 @@ private struct PomodoroTickRing: View {
     let accentColor: Color
 
     var body: some View {
-        ForEach(0..<tickCount, id: \.self) { i in
-            let angle = Double(i) / Double(tickCount) * 360.0 - 90.0
-            let isActive = i < activeTicks
+        // Two shapes rather than a view per tick: a lit tick is longer as well as brighter.
+        ZStack {
+            PomodoroTicks(range: 0..<activeTicks, tickCount: tickCount, radius: outerRadius, size: CGSize(width: 2, height: 7))
+                .fill(accentColor)
+            PomodoroTicks(range: activeTicks..<tickCount, tickCount: tickCount, radius: outerRadius, size: CGSize(width: 2, height: 5))
+                .fill(accentColor.opacity(0.18))
+        }
+    }
+}
 
-            RoundedRectangle(cornerRadius: 1)
-                .fill(isActive ? accentColor : accentColor.opacity(0.18))
-                .frame(width: 2, height: isActive ? 7 : 5)
-                .offset(y: -outerRadius)
-                .rotationEffect(.degrees(angle))
+/// Some of the ticks of a ring, clockwise from the left; `radius` runs to the middle of a tick.
+private struct PomodoroTicks: Shape {
+    let range: Range<Int>
+    let tickCount: Int
+    let radius: CGFloat
+    let size: CGSize
+
+    func path(in rect: CGRect) -> Path {
+        let tick = Path(
+            roundedRect: CGRect(x: -size.width / 2, y: -radius - size.height / 2, width: size.width, height: size.height),
+            cornerRadius: 1,
+            style: .continuous
+        )
+        return Path { path in
+            for index in range {
+                let angle = Angle.degrees(Double(index) / Double(tickCount) * 360 - 90)
+                path.addPath(tick, transform: CGAffineTransform(translationX: rect.midX, y: rect.midY).rotated(by: angle.radians))
+            }
         }
     }
 }
@@ -180,16 +284,10 @@ private struct CompactPomodoroProgressRing: View {
                 Circle()
                     .fill(accentColor.opacity(0.12))
 
-                ForEach(0..<tickCount, id: \.self) { index in
-                    let angle = Double(index) / Double(tickCount) * 360.0 - 90.0
-                    let isActive = index < activeTicks
-
-                    RoundedRectangle(cornerRadius: 1)
-                        .fill(isActive ? accentColor : accentColor.opacity(0.2))
-                        .frame(width: 1.5, height: isActive ? 4.5 : 3.5)
-                        .offset(y: -radius)
-                        .rotationEffect(.degrees(angle))
-                }
+                PomodoroTicks(range: 0..<activeTicks, tickCount: tickCount, radius: radius, size: CGSize(width: 1.5, height: 4.5))
+                    .fill(accentColor)
+                PomodoroTicks(range: activeTicks..<tickCount, tickCount: tickCount, radius: radius, size: CGSize(width: 1.5, height: 3.5))
+                    .fill(accentColor.opacity(0.2))
 
                 Circle()
                     .fill(accentColor.opacity(0.85))

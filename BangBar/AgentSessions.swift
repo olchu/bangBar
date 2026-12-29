@@ -220,6 +220,34 @@ nonisolated enum AgentSessions {
         return AgentEvent(agent: .codex, sessionID: sessionID, kind: kind, cwd: cwd, time: time)
     }
 
+    /// Events of whole log lines. Goes over the raw bytes and makes strings only of the few lines that can matter.
+    static func codexEvents(in log: Data, sessionID: String, cwd: String?) -> [AgentEvent] {
+        let marker = Array("\"event_msg\"".utf8)
+        let kinds = (codexKinds.keys + ["approval"]).map { Array($0.utf8) }
+        let newline = UInt8(ascii: "\n")
+        return log.withUnsafeBytes { bytes -> [AgentEvent] in
+            guard let start = bytes.baseAddress else { return [] }
+            let end = start + bytes.count
+            var events: [AgentEvent] = []
+            var position = start
+            while let hit = memmem(position, end - position, marker, marker.count) {
+                var lineStart = UnsafeRawPointer(hit)
+                while lineStart > position, (lineStart - 1).load(as: UInt8.self) != newline { lineStart -= 1 }
+                let lineEnd = memchr(hit, Int32(newline), end - UnsafeRawPointer(hit)).map { UnsafeRawPointer($0) } ?? end
+                let length = lineEnd - lineStart
+                if kinds.contains(where: { memmem(lineStart, length, $0, $0.count) != nil }),
+                   let event = codexEvent(
+                    fromLine: Substring(decoding: UnsafeRawBufferPointer(start: lineStart, count: length), as: UTF8.self),
+                    sessionID: sessionID, cwd: cwd
+                   ) {
+                    events.append(event)
+                }
+                position = lineEnd
+            }
+            return events
+        }
+    }
+
     /// The project folder from a Codex log's first line, `session_meta`.
     static func codexCWD(fromFirstLine line: Data) -> String? {
         guard let object = try? JSONSerialization.jsonObject(with: line) as? [String: Any],

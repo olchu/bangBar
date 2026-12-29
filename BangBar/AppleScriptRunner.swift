@@ -11,35 +11,23 @@ nonisolated enum AppleScriptRunner {
 
     /// Runs through `/usr/bin/osascript` because `NSAppleScript` breaks under Hardened Runtime. Blocks; call off the main thread.
     static func run(_ source: String) -> AppleScriptResult {
-        let process = Process()
-        process.executableURL = URL(fileURLWithPath: "/usr/bin/osascript")
-        process.arguments = ["-e", source]
-        let output = Pipe()
-        let error = Pipe()
-        process.standardOutput = output
-        process.standardError = error
-
-        do {
-            try process.run()
-        } catch {
-            logger.error("osascript failed to launch: \(error.localizedDescription, privacy: .public)")
-            return .failure(error.localizedDescription)
+        let pool = AppleScriptSessionPool.shared
+        // A second attempt only replaces a session that died while idle.
+        for _ in 0..<2 {
+            guard let session = pool.take() else { break }
+            guard case .result(let result) = session.run(source) else { continue }
+            switch result {
+            case .success:
+                pool.giveBack(session)
+            case .failure(let message):
+                // Not reused: an error can leave it holding a connection to an application that has quit.
+                logger.error("AppleScript failed: \(message, privacy: .public)")
+                if message.isEmpty { return .failure("Unknown AppleScript error") }
+            }
+            return result
         }
-        let outputData = output.fileHandleForReading.readDataToEndOfFile()
-        let errorData = error.fileHandleForReading.readDataToEndOfFile()
-        process.waitUntilExit()
-
-        guard process.terminationStatus == 0 else {
-            let message = String(decoding: errorData, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
-            logger.error("AppleScript failed: \(message, privacy: .public)")
-            return .failure(message.isEmpty ? "Unknown AppleScript error" : message)
-        }
-        // Strip only osascript's trailing newline: callers split on "\n", and empty leading fields must survive.
-        var text = String(decoding: outputData, as: UTF8.self)
-        if text.hasSuffix("\n") {
-            text.removeLast()
-        }
-        return .success(text)
+        logger.error("osascript failed to launch")
+        return .failure("osascript failed to launch")
     }
 
     static func output(of source: String) -> String? {

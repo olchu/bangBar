@@ -8,6 +8,11 @@ class AppDelegate: NSObject, NSApplicationDelegate {
     var hoverPanel: HoverPanel?
     private var globalMouseMonitor: Any?
     private var localMouseMonitor: Any?
+    /// Empty until needed again after a display change.
+    private var screenFrames: [NSRect] = []
+    /// Well past the notch or menu bar plus the largest activation area Settings allows, 40 pt.
+    private static let hoverStripHeight: CGFloat = 160
+    private static let hoverStripMargin: CGFloat = 60
     private var hoverPollTimer: Timer?
     private var hoverPollDeadline: TimeInterval = 0
     private var nextHoverOpenAttempt: TimeInterval = 0
@@ -196,6 +201,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
             object: nil,
             queue: .main
         ) { [weak self] _ in
+            self?.screenFrames = []
             self?.recoverPanel(reason: "screen-parameters-changed")
         })
     }
@@ -261,7 +267,7 @@ class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func triggerZone(on screen: NSScreen) -> NSRect {
         PanelLayout.notchRect(on: screen) ?? PanelLayout.topCenteredFrame(
-            width: hoverPanel?.frame.width ?? 560,
+            width: hoverPanel?.hoverTriggerWidth ?? 560,
             height: NSStatusBar.system.thickness,
             on: screen
         )
@@ -275,8 +281,19 @@ class AppDelegate: NSObject, NSApplicationDelegate {
         )
     }
 
+    /// Every pointer move in the system lands here, and nearly all are far below anything that can open the panel.
+    private func isFarFromPanel(_ point: NSPoint) -> Bool {
+        guard !fileDrag.isDraggingFiles, hoverPanel?.awaitsHoverExit != true else { return false }
+        if screenFrames.isEmpty { screenFrames = NSScreen.screens.map(\.frame) }
+        guard let frame = screenFrames.first(where: { NSMouseInRect(point, $0, false) }) else { return false }
+        // The panel's own frame matters too: a strip still shrinking into compact mode is as tall as the open panel.
+        let panelBottom = hoverPanel.map { $0.isVisible ? $0.frame.minY : .infinity } ?? .infinity
+        return point.y < min(frame.maxY - Self.hoverStripHeight, panelBottom - Self.hoverStripMargin)
+    }
+
     private func evaluateHover() {
         let mouseLocation = NSEvent.mouseLocation
+        if isFarFromPanel(mouseLocation) { return }
         guard let screen = screenContainingMouse() else { return }
         let screenFrame = screen.frame
         let triggerZone = triggerZone(on: screen)

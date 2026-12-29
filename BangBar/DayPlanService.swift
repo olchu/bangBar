@@ -8,6 +8,58 @@ struct DayPlanItem: Codable, Hashable, Identifiable {
     var date: String
     var isCompleted: Bool = false
     var groupID: UUID? = nil
+    /// The user's last change, which decides between copies saved on two Macs. Moving to the next day does not count.
+    var modifiedAt: Date? = nil
+}
+
+struct DeletedDayPlan: Codable, Hashable {
+    let id: UUID
+    let deletedAt: Date
+}
+
+/// Everything in the plans file.
+struct DayPlanData: Codable, Equatable {
+    var version: Int
+    var items: [DayPlanItem]
+    var groups: [DayPlanGroup]?
+    /// Missing in files saved by app versions that did not record deletions.
+    var deleted: [DeletedDayPlan]?
+
+    /// Takes the latest change of each plan from another copy of the file. The order and groups stay as here.
+    func merging(_ other: DayPlanData) -> DayPlanData {
+        var deletions: [UUID: Date] = [:]
+        for deletion in (deleted ?? []) + (other.deleted ?? []) {
+            deletions[deletion.id] = max(deletions[deletion.id] ?? .distantPast, deletion.deletedAt)
+        }
+        let otherItems = Dictionary(other.items.map { ($0.id, $0) }) { first, _ in first }
+        let ids = Set(items.map(\.id))
+        // A plan without a date of change may just be missing here because it was deleted before deletions were recorded.
+        let added = deleted == nil ? [] : other.items.filter { !ids.contains($0.id) && $0.modifiedAt != nil }
+
+        var result = self
+        result.items = (items.map { item in otherItems[item.id].map { Self.latest(item, $0) } ?? item } + added)
+            .filter { item in deletions[item.id].map { $0 < item.modifiedAt ?? .distantPast } ?? true }
+        let groupIDs = Set((groups ?? []).map(\.id))
+        let usedGroupIDs = Set(result.items.compactMap(\.groupID))
+        result.groups = (groups ?? []) + (other.groups ?? []).filter { !groupIDs.contains($0.id) && usedGroupIDs.contains($0.id) }
+        if deleted != nil || other.deleted != nil {
+            result.deleted = deletions.map { DeletedDayPlan(id: $0.key, deletedAt: $0.value) }.sorted { $0.id.uuidString < $1.id.uuidString }
+        }
+        return result
+    }
+
+    private static func latest(_ first: DayPlanItem, _ second: DayPlanItem) -> DayPlanItem {
+        if let firstDate = first.modifiedAt, let secondDate = second.modifiedAt {
+            return secondDate > firstDate ? second : first
+        }
+        // Saved by an older app version, so there is no telling which is newer: a completed plan must not come back.
+        var item = first.modifiedAt == nil && second.modifiedAt != nil ? second : first
+        if !item.isCompleted, let completed = [first, second].first(where: \.isCompleted) {
+            item.isCompleted = true
+            item.date = completed.date
+        }
+        return item
+    }
 }
 
 struct DayPlanGroup: Codable, Hashable, Identifiable {
@@ -25,12 +77,6 @@ final class DayPlanService: ObservableObject {
     @Published private(set) var groups: [DayPlanGroup] = []
     @Published private(set) var currentDay = ""
 
-    private struct StoredData: Codable {
-        var version: Int
-        var items: [DayPlanItem]
-        var groups: [DayPlanGroup]?
-    }
-
     private struct LegacyDayPlanItem: Codable {
         let id: UUID
         var title: String
@@ -44,10 +90,13 @@ final class DayPlanService: ObservableObject {
     }
 
     private static let storageVersion = 2
+    private static let deletionRetention: TimeInterval = 180 * 24 * 3600
 
     private let storageURL: URL
     private let calendar: Calendar
     private let now: () -> Date
+    private var deleted: [DeletedDayPlan] = []
+    private var isCheckingConflicts = false
     private var cancellables: Set<AnyCancellable> = []
     private var externalStorageCancellable: AnyCancellable?
     private var externalStorageMonitoringClients = 0
@@ -64,6 +113,7 @@ final class DayPlanService: ObservableObject {
         self.now = now
         currentDay = DayIdentifier.string(for: now(), calendar: calendar)
         reload()
+        mergeConflictingVersions()
         observeCalendarChanges()
     }
 
@@ -75,13 +125,15 @@ final class DayPlanService: ObservableObject {
         let newDay = DayIdentifier.string(for: now(), calendar: calendar)
         guard currentDay != newDay else { return }
         currentDay = newDay
-        mutate { rolloverIncompletePlans(to: newDay) }
+        syncFromStorageIfChanged()
+        rolloverIncompletePlans()
     }
 
     func togglePlanCompletion(_ plan: DayPlanItem) {
         mutate {
             guard let index = items.firstIndex(where: { $0.id == plan.id }) else { return false }
             items[index].isCompleted.toggle()
+            items[index].modifiedAt = now()
             return true
         }
     }
@@ -94,13 +146,20 @@ final class DayPlanService: ObservableObject {
         }
     }
 
-    private func rolloverIncompletePlans(to day: String) -> Bool {
-        var didChange = false
-        for index in items.indices where !items[index].isCompleted && items[index].date < day {
-            items[index].date = day
-            didChange = true
+    /// Never saved by itself: every Mac works it out alone. Saving it at midnight made two Macs write at once, and the
+    /// copy that won in iCloud could bring back plans completed on the other.
+    private func rolloverIncompletePlans() {
+        let rolledOver = Self.rolledOver(items, to: currentDay)
+        if rolledOver != items { items = rolledOver }
+    }
+
+    private static func rolledOver(_ items: [DayPlanItem], to day: String) -> [DayPlanItem] {
+        items.map { item in
+            guard !item.isCompleted, item.date < day else { return item }
+            var item = item
+            item.date = day
+            return item
         }
-        return didChange
     }
 
     /// A file that is missing or unreadable never clears the plans in memory: iCloud can evict the file
@@ -120,21 +179,69 @@ final class DayPlanService: ObservableObject {
         }
         lastKnownStorageModificationDate = modificationDate
 
-        groups = stored.groups ?? []
-        items = stored.items.map { item in
-            var migratedItem = item
-            migratedItem.groupID = validGroupID(item.groupID, in: groups)
-            return migratedItem
-        }
-        let didRollOver = rolloverIncompletePlans(to: currentDay)
-        if didRollOver || stored.version != Self.storageVersion {
+        // Another Mac may have saved an older copy over a change made here.
+        let merged = items.isEmpty && deleted.isEmpty ? stored : stored.merging(currentData)
+        // An older app version leaves out the list of deletions; an empty one is no reason to save the file again.
+        var comparable = stored
+        comparable.groups = stored.groups ?? []
+        if merged.deleted == [] { comparable.deleted = [] }
+        let needsSaving = !(items.isEmpty && deleted.isEmpty) && merged != comparable
+        apply(merged)
+        if needsSaving || stored.version != Self.storageVersion {
             persist()
         }
     }
 
-    private static func decodeStoredData(_ data: Data) -> StoredData? {
+    private var currentData: DayPlanData {
+        DayPlanData(version: Self.storageVersion, items: items, groups: groups, deleted: deleted)
+    }
+
+    private func apply(_ data: DayPlanData) {
+        let newGroups = data.groups ?? []
+        let newItems = Self.rolledOver(data.items, to: currentDay).map { item in
+            var item = item
+            item.groupID = validGroupID(item.groupID, in: newGroups)
+            return item
+        }
+        if groups != newGroups { groups = newGroups }
+        if items != newItems { items = newItems }
+        deleted = data.deleted ?? []
+    }
+
+    /// Read in the background, then used only on the main thread.
+    private struct ConflictingVersion: @unchecked Sendable {
+        let version: NSFileVersion
+        let data: Data
+    }
+
+    /// Two Macs saving at about the same time leave iCloud with one file and the other copy as a conflicting version.
+    private func mergeConflictingVersions() {
+        guard !isCheckingConflicts else { return }
+        isCheckingConflicts = true
+        let storageURL = storageURL
+        Task { [weak self] in
+            let versions = await Task.detached(priority: .utility) {
+                (NSFileVersion.unresolvedConflictVersionsOfItem(at: storageURL) ?? [])
+                    .sorted { ($0.modificationDate ?? .distantPast) > ($1.modificationDate ?? .distantPast) }
+                    .compactMap { version in (try? Data(contentsOf: version.url)).map { ConflictingVersion(version: version, data: $0) } }
+            }.value
+            guard let self else { return }
+            self.isCheckingConflicts = false
+            let readable = versions.compactMap { conflict in Self.decodeStoredData(conflict.data).map { (conflict.version, $0) } }
+            guard !readable.isEmpty, self.lastKnownStorageModificationDate != nil else { return }
+            self.syncFromStorage()
+            let merged = readable.reduce(self.currentData) { $0.merging($1.1) }
+            if merged != self.currentData {
+                self.apply(merged)
+                guard self.persist() else { return }
+            }
+            readable.forEach { $0.0.isResolved = true }
+        }
+    }
+
+    private static func decodeStoredData(_ data: Data) -> DayPlanData? {
         let decoder = JSONDecoder()
-        if let stored = try? decoder.decode(StoredData.self, from: data),
+        if let stored = try? decoder.decode(DayPlanData.self, from: data),
            stored.version == storageVersion {
             return stored
         }
@@ -145,10 +252,15 @@ final class DayPlanService: ObservableObject {
         let items = legacy.items.map {
             DayPlanItem(id: $0.id, title: $0.title, date: $0.date, isCompleted: $0.isCompleted, groupID: nil)
         }
-        return StoredData(version: 1, items: items, groups: [])
+        return DayPlanData(version: 1, items: items, groups: [])
     }
 
     func syncFromStorageIfChanged() {
+        syncFromStorage()
+        mergeConflictingVersions()
+    }
+
+    private func syncFromStorage() {
         let modificationDate = storageModificationDate()
         guard modificationDate != lastKnownStorageModificationDate else { return }
         reload()
@@ -185,7 +297,8 @@ final class DayPlanService: ObservableObject {
                 id: UUID(),
                 title: normalizedTitle,
                 date: DayIdentifier.string(for: date, calendar: calendar),
-                groupID: validGroupID(groupID)
+                groupID: validGroupID(groupID),
+                modifiedAt: now()
             )
             items.append(newPlan)
             plan = newPlan
@@ -203,6 +316,7 @@ final class DayPlanService: ObservableObject {
             items[index].title = normalizedTitle
             items[index].date = DayIdentifier.string(for: date, calendar: calendar)
             items[index].groupID = validGroupID(groupID)
+            items[index].modifiedAt = now()
             return true
         }
     }
@@ -249,6 +363,7 @@ final class DayPlanService: ObservableObject {
             groups.removeAll { $0.id == group.id }
             for index in items.indices where items[index].groupID == group.id {
                 items[index].groupID = nil
+                items[index].modifiedAt = now()
             }
             return true
         }
@@ -257,6 +372,8 @@ final class DayPlanService: ObservableObject {
     func deletePlan(_ plan: DayPlanItem) {
         mutate {
             items.removeAll { $0.id == plan.id }
+            deleted.removeAll { $0.id == plan.id || now().timeIntervalSince($0.deletedAt) > Self.deletionRetention }
+            deleted.append(DeletedDayPlan(id: plan.id, deletedAt: now()))
             return true
         }
     }
@@ -303,17 +420,19 @@ final class DayPlanService: ObservableObject {
         return groupID
     }
 
-    private func persist() {
-        let stored = StoredData(version: Self.storageVersion, items: items, groups: groups)
-        guard let data = try? JSONEncoder().encode(stored) else { return }
+    @discardableResult
+    private func persist() -> Bool {
+        guard let data = try? JSONEncoder().encode(currentData) else { return false }
         try? FileManager.default.createDirectory(
             at: storageURL.deletingLastPathComponent(),
             withIntermediateDirectories: true
         )
+        var isSaved = false
         NSFileCoordinator().coordinate(writingItemAt: storageURL, options: .forReplacing, error: nil) { url in
-            try? data.write(to: url, options: .atomic)
+            isSaved = (try? data.write(to: url, options: .atomic)) != nil
         }
         lastKnownStorageModificationDate = storageModificationDate()
+        return isSaved
     }
 
     /// Coordinated so iCloud finishes downloading or replacing the file before it is read.

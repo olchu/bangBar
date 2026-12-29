@@ -35,7 +35,6 @@ struct SystemWidget: View {
             HStack(spacing: 7) {
                 SystemMetricCard(
                     title: "CPU",
-                    value: metrics.cpuLabel,
                     history: metrics.cpuHistory,
                     color: accentColor
                 )
@@ -46,7 +45,6 @@ struct SystemWidget: View {
 
                 SystemMetricCard(
                     title: "RAM",
-                    value: metrics.memoryLabel,
                     history: metrics.memoryHistory,
                     color: accentColor
                 )
@@ -111,7 +109,7 @@ struct SystemWidget: View {
     }
 
     private var diskLabel: String {
-        return "\(metrics.diskFreeGB)GB"
+        metrics.diskFreeGB.map { "\($0)GB" } ?? "—"
     }
 
     private func updateActivity() {
@@ -229,8 +227,7 @@ private final class PulsingStatusDotView: NSView {
 
 private struct SystemMetricCard: View {
     let title: String
-    let value: String
-    let history: [Double]
+    let history: MetricHistory
     let color: Color
 
     var body: some View {
@@ -242,51 +239,162 @@ private struct SystemMetricCard: View {
 
                 Spacer(minLength: 2)
 
-                Text(value)
-                    .font(.system(size: 11, weight: .semibold, design: .monospaced))
-                    .foregroundStyle(.white.opacity(0.82))
+                // Room for the longest value; the shown one sits at its trailing edge.
+                MetricValueText(value: 100)
+                    .hidden()
+                    .overlay { PanelIsland(takesClicks: false) { MetricValueReader(history: history) } }
             }
 
-            MetricSparkline(values: history, color: color)
+            MetricDotGrid()
+                .overlay { MetricSparkline(history: history, color: NSColor(color)) }
         }
     }
 }
 
-private struct MetricSparkline: View {
-    let values: [Double]
-    let color: Color
+private struct MetricValueReader: View {
+    @ObservedObject var history: MetricHistory
 
     var body: some View {
-        GeometryReader { geometry in
-            ZStack {
-                MetricDotGrid()
+        MetricValueText(value: history.current)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+    }
+}
 
-                SparklineAreaShape(values: values)
-                    .fill(
-                        LinearGradient(
-                            colors: [color.opacity(0.34), color.opacity(0.02)],
-                            startPoint: .top,
-                            endPoint: .bottom
-                        )
-                    )
+private struct MetricValueText: View {
+    let value: Int
 
-                SparklineShape(values: values)
-                    .stroke(color, style: StrokeStyle(lineWidth: 1.5, lineCap: .round, lineJoin: .round))
-                    .shadow(color: color.opacity(0.62), radius: 4)
+    var body: some View {
+        Text("\(value)%")
+            .font(.system(size: 11, weight: .semibold, design: .monospaced))
+            .foregroundStyle(.white.opacity(0.82))
+    }
+}
 
-                Circle()
-                    .fill(color)
-                    .frame(width: 4, height: 4)
-                    .shadow(color: color.opacity(0.9), radius: 2)
-                    .position(endpoint(in: geometry.size))
-            }
-        }
-        .animation(.easeOut(duration: 0.35), value: values)
+/// Core Animation layers: the endpoint glides after every reading, and SwiftUI laid out the whole panel for each
+/// frame of that.
+private struct MetricSparkline: NSViewRepresentable {
+    let history: MetricHistory
+    let color: NSColor
+
+    func makeNSView(context: Context) -> MetricSparklineView {
+        MetricSparklineView()
     }
 
-    private func endpoint(in size: CGSize) -> CGPoint {
-        let value = min(max(values.last ?? 0, 0), 100)
-        return CGPoint(x: max(2, size.width - 2), y: max(2, min(size.height - 2, size.height * (1 - value / 100))))
+    func updateNSView(_ view: MetricSparklineView, context: Context) {
+        view.update(history: history, color: color)
+    }
+}
+
+private final class MetricSparklineView: NSView {
+    private static let glideDuration: CFTimeInterval = 0.35
+
+    private let area = CAGradientLayer()
+    private let areaMask = CAShapeLayer()
+    private let line = CAShapeLayer()
+    private let endpoint = CALayer()
+    private var values: [Double] = []
+    private var history: MetricHistory?
+    private var subscription: AnyCancellable?
+
+    init() {
+        super.init(frame: .zero)
+        wantsLayer = true
+        area.startPoint = CGPoint(x: 0.5, y: 1)
+        area.endPoint = CGPoint(x: 0.5, y: 0)
+        area.mask = areaMask
+        line.fillColor = nil
+        line.lineWidth = 1.5
+        line.lineCap = .round
+        line.lineJoin = .round
+        line.shadowOffset = .zero
+        line.shadowOpacity = 0.62
+        line.shadowRadius = 4
+        endpoint.bounds = CGRect(x: 0, y: 0, width: 4, height: 4)
+        endpoint.cornerRadius = 2
+        endpoint.shadowOffset = .zero
+        endpoint.shadowOpacity = 0.9
+        endpoint.shadowRadius = 2
+        [area, line, endpoint].forEach { layer?.addSublayer($0) }
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    override func layout() {
+        super.layout()
+        draw(glides: false)
+    }
+
+    override func viewDidChangeBackingProperties() {
+        super.viewDidChangeBackingProperties()
+        let scale = window?.backingScaleFactor ?? 2
+        [area, areaMask, line, endpoint].forEach { $0.contentsScale = scale }
+    }
+
+    func update(history: MetricHistory, color: NSColor) {
+        withoutImplicitAnimations {
+            area.colors = [color.withAlphaComponent(0.34).cgColor, color.withAlphaComponent(0.02).cgColor]
+            line.strokeColor = color.cgColor
+            line.shadowColor = color.cgColor
+            endpoint.backgroundColor = color.cgColor
+            endpoint.shadowColor = color.cgColor
+        }
+        guard history !== self.history else { return }
+        self.history = history
+        values = history.values
+        draw(glides: false)
+        subscription = history.$values.dropFirst().sink { [weak self] values in
+            self?.values = values
+            self?.draw(glides: true)
+        }
+    }
+
+    private func draw(glides: Bool) {
+        guard bounds.width > 0, !values.isEmpty else { return }
+        let points = values.enumerated().map { index, value in
+            CGPoint(
+                x: values.count > 1 ? bounds.width * CGFloat(index) / CGFloat(values.count - 1) : bounds.maxX,
+                y: height(of: value)
+            )
+        }
+        let linePath = CGMutablePath()
+        linePath.addLines(between: points)
+        let areaPath = CGMutablePath()
+        areaPath.addLines(between: [.zero] + points + [CGPoint(x: bounds.maxX, y: 0)])
+        areaPath.closeSubpath()
+
+        let position = CGPoint(
+            x: max(2, bounds.width - 2),
+            y: max(2, min(bounds.height - 2, height(of: values[values.count - 1])))
+        )
+        let shownPosition = endpoint.presentation()?.position ?? endpoint.position
+        withoutImplicitAnimations {
+            [area, areaMask, line].forEach { $0.frame = bounds }
+            areaMask.path = areaPath
+            line.path = linePath
+            endpoint.position = position
+        }
+        guard glides, shownPosition != position else { return }
+        let glide = CABasicAnimation(keyPath: "position")
+        glide.fromValue = shownPosition
+        glide.duration = Self.glideDuration
+        glide.timingFunction = CAMediaTimingFunction(name: .easeOut)
+        endpoint.add(glide, forKey: "glide")
+    }
+
+    private func height(of value: Double) -> CGFloat {
+        bounds.height * min(max(value, 0), 100) / 100
+    }
+
+    private func withoutImplicitAnimations(_ change: () -> Void) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        change()
+        CATransaction.commit()
     }
 }
 
@@ -321,62 +429,34 @@ private struct MetricDotGrid: View {
     }
 }
 
-private struct SparklineShape: Shape {
-    let values: [Double]
+/// The latest readings of one metric. Separate from the service, so a reading re-renders only its own card.
+final class MetricHistory: ObservableObject {
+    private static let maximumCount = 24
+    @Published private(set) var values: [Double] = [0]
+    private(set) var current = 0
 
-    func path(in rect: CGRect) -> Path {
-        guard !values.isEmpty else { return Path() }
-        var path = Path()
-        for (index, value) in values.enumerated() {
-            let point = sparklinePoint(index: index, value: value, count: values.count, rect: rect)
-            index == 0 ? path.move(to: point) : path.addLine(to: point)
-        }
-        return path
+    func record(_ value: Int) {
+        current = value
+        values = (values + [Double(value)]).suffix(Self.maximumCount)
     }
-}
-
-private struct SparklineAreaShape: Shape {
-    let values: [Double]
-
-    func path(in rect: CGRect) -> Path {
-        guard !values.isEmpty else { return Path() }
-        var path = Path()
-        path.move(to: CGPoint(x: rect.minX, y: rect.maxY))
-        for (index, value) in values.enumerated() {
-            path.addLine(to: sparklinePoint(index: index, value: value, count: values.count, rect: rect))
-        }
-        path.addLine(to: CGPoint(x: rect.maxX, y: rect.maxY))
-        path.closeSubpath()
-        return path
-    }
-}
-
-private func sparklinePoint(index: Int, value: Double, count: Int, rect: CGRect) -> CGPoint {
-    let x = count > 1 ? rect.width * CGFloat(index) / CGFloat(count - 1) : rect.maxX
-    let normalizedValue = min(max(value, 0), 100) / 100
-    let y = rect.height * CGFloat(1 - normalizedValue)
-    return CGPoint(x: x, y: y)
 }
 
 @MainActor
 final class SystemMetricsService: NSObject, ObservableObject {
-    @Published private(set) var cpuUsage = 0
-    @Published private(set) var memoryUsage = 0
+    @Published private(set) var isCPUHigh = false
+    @Published private(set) var isMemoryHigh = false
     @Published private(set) var batteryLevel: Int?
     @Published private(set) var isCharging = false
-    @Published private(set) var diskFreeGB = 0
+    @Published private(set) var diskFreeGB: Int?
     @Published private(set) var ipAddress: String?
     @Published private(set) var thermalState = ProcessInfo.processInfo.thermalState
-    @Published private(set) var cpuHistory: [Double] = [0]
-    @Published private(set) var memoryHistory: [Double] = [0]
+    let cpuHistory = MetricHistory()
+    let memoryHistory = MetricHistory()
 
     private var timer: Timer?
     private var previousCPUTicks: [UInt64]?
     private var lastAuxiliaryRefresh: Date?
     private var lastDiskRefresh: Date?
-
-    var cpuLabel: String { "\(cpuUsage)%" }
-    var memoryLabel: String { "\(memoryUsage)%" }
 
     var needsAttention: Bool { statusLabel != "GOOD" }
 
@@ -387,9 +467,9 @@ final class SystemMetricsService: NSObject, ObservableObject {
         default:
             if ipAddress == nil { return "OFFLINE" }
             if let batteryLevel, batteryLevel <= 15 { return "LOW BAT" }
-            if diskFreeGB < 10 { return "LOW DISK" }
-            if cpuUsage >= 90 { return "CPU HIGH" }
-            if memoryUsage >= 90 { return "RAM HIGH" }
+            if let diskFreeGB, diskFreeGB < 10 { return "LOW DISK" }
+            if isCPUHigh { return "CPU HIGH" }
+            if isMemoryHigh { return "RAM HIGH" }
             return "GOOD"
         }
     }
@@ -412,37 +492,43 @@ final class SystemMetricsService: NSObject, ObservableObject {
 
     private func refresh(forceSlowMetrics: Bool = false) {
         let now = Date()
-        cpuUsage = readCPUUsage()
-        memoryUsage = Self.readMemoryUsage()
-        append(Double(cpuUsage), to: &cpuHistory)
-        append(Double(memoryUsage), to: &memoryHistory)
-        thermalState = ProcessInfo.processInfo.thermalState
+        cpuHistory.record(readCPUUsage())
+        memoryHistory.record(Self.readMemoryUsage())
+        // Assigned only on change: every assignment lays the panel out again, and this runs every two seconds.
+        update(\.isCPUHigh, to: cpuHistory.current >= 90)
+        update(\.isMemoryHigh, to: memoryHistory.current >= 90)
+        update(\.thermalState, to: ProcessInfo.processInfo.thermalState)
 
         if forceSlowMetrics
             || lastAuxiliaryRefresh.map({ now.timeIntervalSince($0) >= 30 }) != false {
             let battery = BatteryStatus.current()
-            batteryLevel = battery?.level
-            isCharging = battery?.isCharging ?? false
-            ipAddress = Self.readLocalIPv4Address()
+            update(\.batteryLevel, to: battery?.level)
+            update(\.isCharging, to: battery?.isCharging ?? false)
+            update(\.ipAddress, to: Self.readLocalIPv4Address())
             lastAuxiliaryRefresh = now
         }
 
         if forceSlowMetrics
             || lastDiskRefresh.map({ now.timeIntervalSince($0) >= 5 * 60 }) != false {
-            diskFreeGB = Self.readDiskFreeGB()
             lastDiskRefresh = now
+            refreshDiskFreeGB()
         }
     }
 
-    private func append(_ value: Double, to history: inout [Double]) {
-        history.append(value)
-        if history.count > 24 {
-            history.removeFirst(history.count - 24)
+    /// The system answers from another process and can take tens of milliseconds.
+    private func refreshDiskFreeGB() {
+        Task { [weak self] in
+            let freeGB = await Task.detached(priority: .utility) { Self.readDiskFreeGB() }.value
+            self?.update(\.diskFreeGB, to: freeGB)
         }
+    }
+
+    private func update<Value: Equatable>(_ keyPath: ReferenceWritableKeyPath<SystemMetricsService, Value>, to value: Value) {
+        if self[keyPath: keyPath] != value { self[keyPath: keyPath] = value }
     }
 
     private func readCPUUsage() -> Int {
-        guard let ticks = Self.readCPUTicks() else { return cpuUsage }
+        guard let ticks = Self.readCPUTicks() else { return cpuHistory.current }
         defer { previousCPUTicks = ticks }
         guard let previousCPUTicks else { return 0 }
 
@@ -450,7 +536,7 @@ final class SystemMetricsService: NSObject, ObservableObject {
             current >= previous ? current - previous : 0
         }
         let total = deltas.reduce(0, +)
-        guard total > 0 else { return cpuUsage }
+        guard total > 0 else { return cpuHistory.current }
         let idle = deltas[Int(CPU_STATE_IDLE)]
         return Int(((Double(total - idle) / Double(total)) * 100).rounded())
     }
@@ -490,7 +576,7 @@ final class SystemMetricsService: NSObject, ObservableObject {
         return min(100, Int((Double(usedPages * pageSize) / Double(totalMemory) * 100).rounded()))
     }
 
-    private static func readDiskFreeGB() -> Int {
+    private nonisolated static func readDiskFreeGB() -> Int {
         let values = try? URL(fileURLWithPath: "/").resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey])
         guard let bytes = values?.volumeAvailableCapacityForImportantUsage else { return 0 }
         return max(0, Int(bytes / 1_000_000_000))

@@ -32,6 +32,8 @@ class HoverPanel: NSPanel {
     /// AppKit, not SwiftUI: the expanded content is drawn with a `scaleEffect` that would blur terminal text.
     private let terminalContainer = FlippedView()
     private var hostingView: (NSView & PanelScrollHandling)?
+    private let scalingView = PanelScalingView()
+    private var closedTriggerWidth: CGFloat?
     private var cancellables = Set<AnyCancellable>()
     private var hideWorkItem: DispatchWorkItem?
     private var artworkHeroCleanupWorkItem: DispatchWorkItem?
@@ -57,6 +59,12 @@ class HoverPanel: NSPanel {
     var compactPanelFrame: NSRect? {
         guard isCompactStripShown, let screen = currentScreen else { return nil }
         return compactFrame(on: screen)
+    }
+
+    /// Width of the hover trigger zone on displays without a notch. A closed panel keeps its window at the open size,
+    /// so that the next opening does not lay every widget out twice, but is found by the strip's width.
+    var hoverTriggerWidth: CGFloat {
+        closedTriggerWidth ?? frame.width
     }
 
     func setCompactContentCovered(_ covered: Bool) {
@@ -161,9 +169,6 @@ class HoverPanel: NSPanel {
                 self?.closeTerminal()
             }
         ) })
-        hostingView.onHoverEvent = { [weak self] event in
-            self?.onHoverEvent?(event)
-        }
         hostingView.shouldHandleVerticalSwipes = {
             UserDefaults.standard.bool(forKey: BangBarSettings.Key.clipboardSwipeNavigationEnabled)
                 || UserDefaults.standard.bool(forKey: BangBarSettings.Key.terminalSwipeEnabled)
@@ -188,15 +193,39 @@ class HoverPanel: NSPanel {
         hostingView.onPageSwipePrevious = { [weak self] in
             self?.handlePageSwipe(isNext: false)
         }
-        hostingView.wantsLayer = true
         self.hostingView = hostingView
+
+        let backdropView = HoverHostingView(rootView: ThemeReader(themeService: themeService) { PanelBackdropView(
+            state: state,
+            nowPlaying: nowPlaying,
+            pomodoro: pomodoro,
+            clipboardHistory: clipboardHistory
+        ) })
+        backdropView.onHoverEvent = { [weak self] event in
+            self?.onHoverEvent?(event)
+        }
 
         // A sibling of the hosting view, not a subview: SwiftUI owns the hosting view's layer tree.
         let rootView = FlippedView()
         rootView.wantsLayer = true
-        hostingView.frame = rootView.bounds
-        hostingView.autoresizingMask = [.width, .height]
-        rootView.addSubview(hostingView)
+        // Wide enough for any notch and never resized, so the panel's own resizing does not lay it out.
+        let notchFrameView = NotchFrameContainer(
+            content: NSHostingView(rootView: ThemeReader(themeService: themeService) { PanelNotchFrame(state: state) }),
+            size: NSSize(width: 480, height: 80)
+        )
+        for (view, parent) in [(scalingView, rootView), (backdropView, scalingView), (notchFrameView, rootView)] as [(NSView, NSView)] {
+            view.wantsLayer = true
+            view.frame = parent.bounds
+            view.autoresizingMask = [.width, .height]
+            parent.addSubview(view)
+        }
+        hostingView.wantsLayer = true
+        scalingView.content = hostingView
+        scalingView.hideAtOnce()
+        state.$isCompact
+            .removeDuplicates()
+            .sink { [weak self] in self?.scalingView.hidesContent = $0 }
+            .store(in: &cancellables)
 
         terminalContainer.wantsLayer = true
         terminalContainer.layer?.cornerRadius = 10
@@ -572,6 +601,7 @@ class HoverPanel: NSPanel {
         // A strip on another display grows out of this one's notch as from hidden, rather than sliding across.
         let changesDisplay = isVisible && self.screen != screen
         let wasCompact = state.isCompact && !changesDisplay
+        let wasExpanded = isVisible && state.isExpanded && !changesDisplay
         // The artwork hero flies into the now-playing widget, which the terminal covers.
         let wasNowPlayingCompact = state.compactContent == .nowPlaying && state.surface != .terminal
         let targetFrame = openFrame(on: screen)
@@ -582,8 +612,7 @@ class HoverPanel: NSPanel {
             state.isCompact = false
             state.contentVisible = false
             setFrame(targetFrame, display: true)
-            // Grows out of the notch at this frame's width, not the width the panel last closed from.
-            state.collapsedScale = collapsedScale(on: screen)
+            scalingView.hideAtOnce()
         }
         presentOnActiveSpace(transition: transition)
 
@@ -604,9 +633,7 @@ class HoverPanel: NSPanel {
                 ) { [weak self] in
                     guard let self else { return }
                     self.state.artworkHeroProgress = 1
-                    self.state.isCompact = false
-                    self.state.isExpanded = true
-                    self.state.contentVisible = true
+                    self.expandFromCompact()
                     let cleanupWork = DispatchWorkItem { [weak self] in
                         guard let self, self.transitionID == transition else { return }
                         self.updateStateWithoutAnimation {
@@ -621,20 +648,32 @@ class HoverPanel: NSPanel {
             } else if wasCompact {
                 self.state.artworkHeroProgress = nil
                 self.animateFrame(to: targetFrame, duration: 0.18, completion: {
-                    self.state.isCompact = false
-                    self.state.isExpanded = true
-                    self.state.contentVisible = true
+                    self.expandFromCompact()
                     self.revealTerminalAfterExpansion(transition: transition)
                 })
             } else {
                 self.state.artworkHeroProgress = nil
+                self.state.opensFromCompact = false
                 self.state.isCompact = false
                 self.state.isExpanded = true
                 self.setFrame(targetFrame, display: true)
                 self.state.contentVisible = true
+                // Grows out of the notch at this frame's width, not the width the panel last closed from.
+                if !wasExpanded {
+                    self.scalingView.expand(from: self.collapsedScale(on: screen))
+                }
                 self.revealTerminalAfterExpansion(transition: transition)
             }
         }
+    }
+
+    /// The window has grown to the open size around the compact strip, which is drawn unscaled.
+    private func expandFromCompact() {
+        state.opensFromCompact = true
+        state.isCompact = false
+        state.isExpanded = true
+        state.contentVisible = true
+        scalingView.expand(from: 1 / PanelLayout.expandedPanelScale, fadesIn: false)
     }
 
     private func cancelPendingTransition() {
@@ -647,6 +686,7 @@ class HoverPanel: NSPanel {
         artworkHeroCleanupWorkItem?.cancel()
         artworkHeroCleanupWorkItem = nil
         collectionBehavior = Self.spaceBehavior
+        closedTriggerWidth = nil
     }
 
     func handleActiveSpaceChange(on preferredScreen: NSScreen?) {
@@ -676,6 +716,8 @@ class HoverPanel: NSPanel {
         state.compactArtworkRevealAllowed = true
         state.compactIndicatorRevealAllowed = true
         level = .statusBar
+
+        scalingView.hideAtOnce()
 
         guard let targetScreen = preferredScreen ?? currentScreen else { return }
         applyScreenMetrics(of: targetScreen)
@@ -747,10 +789,9 @@ class HoverPanel: NSPanel {
             return
         }
 
-        // The reverse of opening: the black shape shrinks toward the notch (PanelContentView's collapse
-        // animation) in a frame that stays put, so the window does not shrink underneath it as well. Meanwhile
-        // the invisible rest of the window lets clicks through.
-        state.collapsedScale = collapsedScale(on: currentScreen)
+        // The reverse of opening: the black shape shrinks toward the notch in a frame that stays put, so the window
+        // does not shrink underneath it as well. Meanwhile the invisible rest of the window lets clicks through.
+        scalingView.collapse(to: collapsedScale(on: currentScreen))
         state.isExpanded = false
         state.isCompact = false
         state.artworkHeroProgress = nil
@@ -759,13 +800,9 @@ class HoverPanel: NSPanel {
         let work = DispatchWorkItem { [weak self] in
             guard let self, self.transitionID == transition else { return }
             if self.isHiding {
-                let screen = self.currentScreen
+                self.closedTriggerWidth = self.currentScreen.map { self.compactFrame(on: $0).width }
                 self.orderOut(nil)
                 self.isHiding = false
-                // The hover trigger zone on displays without a notch is as wide as the hidden window.
-                if let screen {
-                    self.setFrame(self.compactFrame(on: screen), display: false)
-                }
             }
         }
         hideWorkItem = work
@@ -773,12 +810,13 @@ class HoverPanel: NSPanel {
     }
 
     /// Shrinks the panel's black to the notch's width, where it disappears into the notch; displays without one
-    /// keep a small strip that fades out.
+    /// keep a small strip that fades out. Relative to the expanded panel, which is itself drawn a little smaller.
     private func collapsedScale(on screen: NSScreen?) -> CGFloat {
         guard let screen, PanelLayout.notchRect(on: screen) != nil, frame.width > 0 else {
-            return PanelLayout.hiddenPanelScale
+            return PanelLayout.hiddenPanelScale / PanelLayout.expandedPanelScale
         }
         return min(max(PanelLayout.concealedCompactWidth(on: screen) / frame.width, 0.05), PanelLayout.hiddenPanelScale)
+            / PanelLayout.expandedPanelScale
     }
 
     private func expandedFrame(on screen: NSScreen, page: Int = 0) -> NSRect {
@@ -880,6 +918,7 @@ class HoverPanel: NSPanel {
                 state.compactArtworkRevealAllowed = false
                 state.compactIndicatorRevealAllowed = false
             }
+            scalingView.showAtRest()
             setFrame(startFrame, display: false)
             contentView?.frame = NSRect(origin: .zero, size: startFrame.size)
             contentView?.layoutSubtreeIfNeeded()

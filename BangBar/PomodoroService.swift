@@ -7,11 +7,21 @@ enum PomodoroSessionType {
     case longBreak
 }
 
+/// Separate from the service, so a second passing re-renders only what shows the time.
+final class PomodoroCountdown: ObservableObject {
+    @Published fileprivate(set) var secondsRemaining = 25 * 60
+}
+
 final class PomodoroService: ObservableObject {
     @Published var sessionType: PomodoroSessionType = .work
     @Published var isRunning = false
-    @Published var secondsRemaining = 25 * 60
     @Published var completedPomodoros = 0
+    let countdown = PomodoroCountdown()
+
+    private(set) var secondsRemaining: Int {
+        get { countdown.secondsRemaining }
+        set { countdown.secondsRemaining = newValue }
+    }
 
     private static let completedKey = "pomodoroCompletedCount"
 
@@ -67,7 +77,7 @@ final class PomodoroService: ObservableObject {
         }
     }
 
-    var progress: Double {
+    func progress(secondsRemaining: Int) -> Double {
         1.0 - Double(secondsRemaining) / Double(duration(for: sessionType))
     }
 

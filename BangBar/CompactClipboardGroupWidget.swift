@@ -50,24 +50,20 @@ struct CompactClipboardGroupWidget: View {
     }
 
     private func previewStack(size: CGFloat) -> some View {
-        let images = service.activeGroup.map { group in
-            Array(service.items(in: group).prefix(2)).compactMap { service.thumbnail(for: $0) }
-        } ?? []
+        let previewItems = service.activeGroup.map { Array(service.items(in: $0).prefix(2)) } ?? []
 
         return ZStack {
             RoundedRectangle(cornerRadius: 6)
                 .fill(accentColor.opacity(0.14))
                 .frame(width: size, height: size)
 
-            if images.isEmpty {
+            if previewItems.isEmpty {
                 Image(systemName: "photo.on.rectangle.angled")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(accentColor)
             } else {
-                ForEach(Array(images.enumerated()), id: \.offset) { index, image in
-                    Image(nsImage: image)
-                        .resizable()
-                        .scaledToFill()
+                ForEach(Array(previewItems.enumerated()), id: \.offset) { index, item in
+                    ClipboardThumbnail(item: item, service: service)
                         .frame(width: size - 4, height: size - 4)
                         .clipShape(.rect(cornerRadius: 5))
                         .rotationEffect(.degrees(index == 0 ? -3 : 3))

@@ -1,6 +1,8 @@
 import SwiftUI
 import Combine
 
+/// The expanded panel's content: the widgets, the other surfaces and the top bar, over `PanelBackdropView`. It outlives
+/// closing and the compact strip, or every opening would build all the widgets anew.
 struct PanelContentView: View {
     @ObservedObject var state: PanelState
     // Not observed: the root reads none of their values, and their ticks would re-render the whole panel.
@@ -29,7 +31,7 @@ struct PanelContentView: View {
     @AppStorage(BangBarSettings.Key.showRemindersWidget) private var showRemindersWidget = true
     @AppStorage(BangBarSettings.Key.widgetOrder) private var widgetOrderRaw = BangBarSettings.defaultWidgetOrderRaw
     @AppStorage(BangBarSettings.Key.widgetPages) private var widgetPagesRaw = "{}"
-    @Environment(\.panelTheme) private var theme
+    @Environment(\.panelTheme.accent) private var accentColor
     @StateObject private var mirror = MirrorCameraService()
     @StateObject private var calendarEvents = CalendarEventService()
     @StateObject private var reminders = ReminderService()
@@ -44,133 +46,48 @@ struct PanelContentView: View {
     var body: some View {
         let pages = activeWidgetPages()
         let visibleClockWidgets = visibleClockWidgets(in: pages[state.currentPage])
-        GeometryReader { geo in
-            let hideExpandedArtwork = if let heroProgress = state.artworkHeroProgress {
-                heroProgress < 0.995
-            } else {
-                false
-            }
+        ZStack {
+            surfaces(pages)
+                .animation(.easeOut(duration: 0.16), value: state.surface)
+                .fade(
+                    isShown: state.contentVisible,
+                    animation: state.opensFromCompact && state.contentVisible ? PanelLayout.compactSwitchAnimation : .panelContentFade
+                )
 
-            // The compact strip lies within the black notch strip, so it skips the material (and Liquid Glass's
-            // backdrop) altogether; a collapsing panel keeps its material while it shrinks.
-            let material = state.isCompact ? PanelMaterial.black : theme.material
-
-            ZStack {
-                PanelBackground(material: material, stripHeight: state.topSafeInset)
-                    .ignoresSafeArea()
-
-                if state.isCompact {
-                    compactWidget
-                        .focusReveal(
-                            isShown: !state.compactContentCovered,
-                            hiddenScale: 0.85,
-                            exitDuration: PanelLayout.compactContentExitDuration
-                        )
-                        .transition(.opacity.combined(with: .scale(scale: 0.96)))
-                } else {
-                    ZStack {
-                        // Not while collapsing either: closing from another surface switches back to the widgets at
-                        // once, and they would show through the fading content.
-                        let hidesWidgets = showsPanelSurface || !state.isExpanded
-                        pagedWidgets(pages, hideExpandedArtwork: hideExpandedArtwork)
-                            .frame(width: geo.size.width, alignment: .topLeading)
-                            .opacity(hidesWidgets ? 0 : 1)
-                            .allowsHitTesting(!hidesWidgets)
-                            .accessibilityHidden(hidesWidgets)
-
-                        if state.surface == .fileShelf {
-                            FileShelfView(
-                                service: fileShelf,
-                                conversion: fileConversion,
-                                isDropActive: state.isFileDropActive,
-                                topSafeInset: state.topSafeInset
-                            )
-                            .transition(.opacity)
-                        } else if state.surface == .clipboard {
-                            ClipboardHistoryView(
-                                service: clipboardHistory,
-                                filter: state.clipboardFilter,
-                                topSafeInset: state.topSafeInset,
-                                isPresented: true
-                            )
-                            .transition(.opacity)
-                        }
+            if !state.isCompact, !showsPanelSurface, !pages[1].isEmpty {
+                // Centered in the bottom edge padding, so a widget filled to its full height never touches it.
+                pageIndicator
+                    .frame(height: PanelLayout.expandedVisibleEdgePadding)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+                    .transaction { transaction in
+                        transaction.animation = nil
+                        transaction.disablesAnimations = true
                     }
                     .opacity(state.contentVisible ? 1.0 : 0.0)
-                    .animation(.easeOut(duration: PanelLayout.contentFadeDuration), value: state.contentVisible)
-                    .animation(.easeOut(duration: 0.16), value: state.surface)
-                }
-
-                if !state.isCompact, !showsPanelSurface, !pages[1].isEmpty {
-                    // Centered in the bottom edge padding, so a widget filled to its full height never touches it.
-                    pageIndicator
-                        .position(x: geo.size.width / 2, y: geo.size.height - PanelLayout.expandedVisibleEdgePadding / 2)
-                        .transaction { transaction in
-                            transaction.animation = nil
-                            transaction.disablesAnimations = true
-                        }
-                        .opacity(state.contentVisible ? 1.0 : 0.0)
-                        .allowsHitTesting(false)
-                }
-
-                if !material.hasNotchStrip {
-                    GlassRim()
-                        .zIndex(14)
-                }
-
-                if theme.glowingOutline, state.isExpanded {
-                    GlowingOutline(accent: theme.accent, fadeStart: material.hasNotchStrip ? state.topSafeInset : 0)
-                        .opacity(state.contentVisible ? 1 : 0)
-                        .animation(.easeOut(duration: PanelLayout.contentFadeDuration), value: state.contentVisible)
-                        .zIndex(15)
-                }
-
-                if let progress = state.artworkHeroProgress {
-                    ArtworkHeroView(
-                        service: nowPlaying,
-                        progress: progress,
-                        panelSize: geo.size
-                    )
                     .allowsHitTesting(false)
-                    .zIndex(10)
-                }
+            }
 
-                if state.isExpanded {
-                    PanelTopBar(
-                        surface: $state.surface,
-                        terminal: terminal,
-                        onCloseTerminal: onCloseTerminal,
-                        clipboardFilter: $state.clipboardFilter,
-                        width: geo.size.width,
-                        height: state.topSafeInset,
-                        notchWidth: state.notchSize.width,
-                        clipboardHistory: clipboardHistory,
-                        fileShelf: fileShelf,
-                        onOpenSettings: onOpenSettings
-                    )
-                    .opacity(state.contentVisible ? 1.0 : 0.0)
-                    .animation(.easeOut(duration: PanelLayout.contentFadeDuration), value: state.contentVisible)
-                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-                    .zIndex(20)
-                }
+            GeometryReader { geo in
+                PanelTopBar(
+                    surface: $state.surface,
+                    terminal: terminal,
+                    onCloseTerminal: onCloseTerminal,
+                    clipboardFilter: $state.clipboardFilter,
+                    width: geo.size.width,
+                    height: state.topSafeInset,
+                    notchWidth: state.notchSize.width,
+                    clipboardHistory: clipboardHistory,
+                    fileShelf: fileShelf,
+                    onOpenSettings: onOpenSettings
+                )
             }
+            .fade(isShown: state.isExpanded)
         }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
         .clipShape(NotchPanelShape())
-        .scaleEffect(panelScale, anchor: .top)
-        .animation(state.isExpanded ? PanelLayout.expansionSpring : PanelLayout.collapseAnimation, value: state.isExpanded)
-        .opacity(state.isExpanded || state.isCompact ? 1.0 : 0.0)
-        // Collapsing, the black stays opaque until it has shrunk; fading with it read as a grey ghost.
-        .animation(state.isExpanded ? PanelLayout.expansionSpring : PanelLayout.collapseFadeAnimation, value: state.isExpanded)
-        .animation(.spring(response: 0.34, dampingFraction: 0.82), value: state.isCompact)
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        .overlay(alignment: .top) {
-            if !theme.material.hasNotchStrip, state.notchSize != .zero {
-                let isShown = state.isExpanded && state.contentVisible
-                NotchFrame(notchSize: state.notchSize)
-                    .opacity(isShown ? 1 : 0)
-                    .animation(.easeOut(duration: PanelLayout.contentFadeDuration), value: isShown)
-            }
-        }
+        .scaleEffect(PanelLayout.expandedPanelScale, anchor: .top)
+        .allowsHitTesting(state.isExpanded)
+        .accessibilityHidden(!state.isExpanded)
         .onChange(of: !visibleClockWidgets.isEmpty, initial: true) { _, isNeeded in
             panelClock.setRunning(isNeeded)
         }
@@ -182,7 +99,7 @@ struct PanelContentView: View {
         }
         .onAppear {
             TooltipManager.shared.setPresentationEnabled(!showsPanelSurface)
-            if showDayPlansWidget { dayPlans.reload() }
+            if showDayPlansWidget { dayPlans.syncFromStorageIfChanged() }
         }
         .onChange(of: state.surface) { oldSurface, _ in
             TooltipManager.shared.setPresentationEnabled(!showsPanelSurface)
@@ -194,7 +111,7 @@ struct PanelContentView: View {
             if !isExpanded {
                 mirror.stop()
             } else {
-                if showDayPlansWidget { dayPlans.reload() }
+                if showDayPlansWidget { dayPlans.syncFromStorageIfChanged() }
             }
         }
         .onChange(of: state.isCompact) { _, isCompact in
@@ -203,7 +120,7 @@ struct PanelContentView: View {
             }
         }
         .onChange(of: showDayPlansWidget) { _, isVisible in
-            if isVisible { dayPlans.reload() }
+            if isVisible { dayPlans.syncFromStorageIfChanged() }
         }
         .onChange(of: showMirrorWidget) { _, isVisible in
             if !isVisible {
@@ -217,38 +134,49 @@ struct PanelContentView: View {
         }
     }
 
+    private func surfaces(_ pages: [[BangBarWidget]]) -> some View {
+        ZStack {
+            // Not while collapsing either: closing from another surface switches back to the widgets at once, and
+            // they would show through the fading content.
+            let hidesWidgets = showsPanelSurface || !state.isExpanded
+            GeometryReader { geo in
+                // Pinned to the panel's width: the rows of both pages are laid out, and a wider one would push the
+                // shown page off the panel's edge.
+                pagedWidgets(pages, hideExpandedArtwork: state.artworkHeroCoversWidget)
+                    .frame(width: geo.size.width, alignment: .topLeading)
+            }
+            .animation(.easeOut(duration: 0.16)) { $0.opacity(hidesWidgets ? 0 : 1) }
+            .allowsHitTesting(!hidesWidgets)
+            .accessibilityHidden(hidesWidgets)
+
+            if state.surface == .fileShelf {
+                FileShelfView(
+                    service: fileShelf,
+                    conversion: fileConversion,
+                    isDropActive: state.isFileDropActive,
+                    topSafeInset: state.topSafeInset
+                )
+                .transition(.opacity)
+            } else if state.surface == .clipboard {
+                ClipboardHistoryView(
+                    service: clipboardHistory,
+                    filter: state.clipboardFilter,
+                    topSafeInset: state.topSafeInset,
+                    isPresented: true
+                )
+                .transition(.opacity)
+            }
+        }
+    }
+
     /// Clipboard History or the terminal covers the widgets.
     private var showsPanelSurface: Bool {
         state.surface != .widgets
     }
 
-    private var panelScale: CGFloat {
-        if state.isExpanded { return PanelLayout.expandedPanelScale }
-        if state.isCompact { return 1.0 }
-        return state.collapsedScale
-    }
-
     private func visibleClockWidgets(in visibleWidgets: [BangBarWidget]) -> [BangBarWidget] {
         guard state.isExpanded, state.contentVisible, !showsPanelSurface else { return [] }
         return visibleWidgets.filter { [.clock, .moon, .countdown].contains($0) }
-    }
-
-    @ViewBuilder
-    private var compactWidget: some View {
-        switch state.compactContent {
-        case .clipboardGroup:
-            CompactClipboardGroupWidget(service: clipboardHistory)
-        case .pomodoro:
-            CompactPomodoroWidget(service: pomodoro)
-        case .nowPlaying:
-            CompactNowPlayingWidget(
-                service: nowPlaying,
-                artworkRevealAllowed: state.compactArtworkRevealAllowed,
-                indicatorRevealAllowed: state.compactIndicatorRevealAllowed,
-                animateArtworkReveal: state.compactArtworkRevealAnimated,
-                hideArtwork: state.artworkHeroProgress != nil
-            )
-        }
     }
 
     @ViewBuilder
@@ -298,7 +226,7 @@ struct PanelContentView: View {
         HStack(spacing: 6) {
             ForEach(0..<2, id: \.self) { page in
                 Circle()
-                    .fill(page == state.currentPage ? theme.accent : Color.white.opacity(0.25))
+                    .fill(page == state.currentPage ? accentColor : Color.white.opacity(0.25))
                     .frame(width: 5, height: 5)
             }
         }
@@ -352,17 +280,7 @@ struct PanelContentView: View {
 
                 switch widget {
                 case .nowPlaying:
-                    Group {
-                        if state.contentVisible {
-                            NowPlayingWidget(
-                                service: nowPlaying,
-                                hideArtwork: hideExpandedArtwork,
-                                isActive: isActive
-                            )
-                        } else {
-                            EmptyView()
-                        }
-                    }
+                    NowPlayingWidget(service: nowPlaying, hideArtwork: hideExpandedArtwork, isActive: isActive)
                     .frame(
                         width: PanelLayout.nowPlayingWidgetWidth,
                         height: PanelLayout.nowPlayingWidgetHeight,
@@ -391,7 +309,7 @@ struct PanelContentView: View {
                             alignment: .center
                         )
                 case .pomodoro:
-                    PomodoroWidget(service: pomodoro)
+                    PomodoroWidget(service: pomodoro, isActive: isActive)
                 case .countdown:
                     PanelClockReader(clock: panelClock) { CountdownWidget(service: countdown, date: $0) }
                 case .reminders:

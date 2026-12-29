@@ -6,12 +6,12 @@ import Foundation
 enum DayIdentifier {
     static func string(for date: Date, calendar: Calendar) -> String {
         let components = calendar.dateComponents([.year, .month, .day], from: date)
-        return String(
-            format: "%04d-%02d-%02d",
-            components.year ?? 0,
-            components.month ?? 0,
-            components.day ?? 0
-        )
+        return "\(padded(components.year ?? 0, to: 4))-\(padded(components.month ?? 0, to: 2))-\(padded(components.day ?? 0, to: 2))"
+    }
+
+    private static func padded(_ number: Int, to length: Int) -> String {
+        let digits = String(number)
+        return String(repeating: "0", count: max(length - digits.count, 0)) + digits
     }
 
     static func date(from identifier: String, calendar: Calendar = .autoupdatingCurrent) -> Date? {

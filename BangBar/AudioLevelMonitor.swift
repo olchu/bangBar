@@ -1,3 +1,4 @@
+import Accelerate
 import CoreAudio
 import Foundation
 import OSLog
@@ -28,8 +29,9 @@ nonisolated final class AudioLevelMonitor: @unchecked Sendable {
     private var tap: ProcessAudioTap?
     private var currentBundleIdentifier: String?
     private var effectiveSampleRate = 24_000.0
+    private var probes: BandProbes?
 
-    private var sampleWindow: [Double] = []
+    private var sampleWindow: [Float] = []
     private var lastUpdateTime: UInt64 = 0
     private var smoothedBands = [0.0, 0.0, 0.0, 0.0]
 
@@ -73,7 +75,7 @@ nonisolated final class AudioLevelMonitor: @unchecked Sendable {
     }
 
     private func process(_ samples: ProcessAudioTap.Samples) {
-        samples.forEach(stride: Self.sampleStride) { sampleWindow.append($0) }
+        samples.forEach(stride: Self.sampleStride) { sampleWindow.append(Float($0)) }
 
         let now = DispatchTime.now().uptimeNanoseconds
         guard lastUpdateTime == 0
@@ -90,27 +92,16 @@ nonisolated final class AudioLevelMonitor: @unchecked Sendable {
         }
     }
 
-    private func measuredBands(from samples: [Double]) -> [Double] {
-        for index in Self.bandFrequencies.indices {
-            let frequencies = Self.bandFrequencies[index].filter {
-                $0 < effectiveSampleRate * 0.48
-            }
-            guard !frequencies.isEmpty else {
+    private func measuredBands(from samples: [Float]) -> [Double] {
+        if probes?.sampleRate != effectiveSampleRate || probes?.capacity ?? 0 < samples.count {
+            probes = BandProbes(bands: Self.bandFrequencies, sampleRate: effectiveSampleRate, capacity: max(samples.count, 2_400))
+        }
+        for (index, energy) in (probes?.energies(of: samples) ?? []).enumerated() {
+            guard let energy else {
                 smoothedBands[index] = 0
                 continue
             }
-
-            let energy = frequencies.reduce(0.0) { partial, frequency in
-                let magnitude = goertzelMagnitude(
-                    samples: samples,
-                    frequency: frequency,
-                    sampleRate: effectiveSampleRate
-                )
-                return partial + magnitude * magnitude
-            }
-            let magnitude = sqrt(energy / Double(frequencies.count))
-            let decibels = 20 * log10(max(magnitude, 0.000_001))
-                + Self.bandGainDecibels[index]
+            let decibels = 20 * log10(max(sqrt(energy), 0.000_001)) + Self.bandGainDecibels[index]
             let normalized = min(max((decibels + 58) / 46, 0), 1)
             let contrasted = pow(normalized, 1.15)
             let smoothing = contrasted > smoothedBands[index] ? 0.72 : 0.28
@@ -118,28 +109,46 @@ nonisolated final class AudioLevelMonitor: @unchecked Sendable {
         }
         return smoothedBands
     }
+}
 
-    private func goertzelMagnitude(
-        samples: [Double],
-        frequency: Double,
-        sampleRate: Double
-    ) -> Double {
-        let coefficient = 2 * cos(2 * Double.pi * frequency / sampleRate)
-        var previous = 0.0
-        var previousPrevious = 0.0
+/// Measures how strong a few frequencies are in a run of samples, against waves computed once.
+nonisolated struct BandProbes {
+    let sampleRate: Double
+    let capacity: Int
+    /// The cosine and sine waves of every audible frequency, by band.
+    private let bands: [[(cosine: [Float], sine: [Float])]]
 
-        for sample in samples {
-            let current = sample + coefficient * previous - previousPrevious
-            previousPrevious = previous
-            previous = current
+    init(bands: [[Double]], sampleRate: Double, capacity: Int) {
+        self.sampleRate = sampleRate
+        self.capacity = capacity
+        self.bands = bands.map { frequencies in
+            frequencies.filter { $0 < sampleRate * 0.48 }.map { frequency in
+                let step = 2 * Double.pi * frequency / sampleRate
+                return (
+                    (0..<capacity).map { Float(cos(step * Double($0))) },
+                    (0..<capacity).map { Float(sin(step * Double($0))) }
+                )
+            }
         }
+    }
 
-        let power = max(
-            previous * previous
-                + previousPrevious * previousPrevious
-                - coefficient * previous * previousPrevious,
-            0
-        )
-        return 2 * sqrt(power) / Double(samples.count)
+    /// The mean squared magnitude of each band's frequencies, nil for a band above what the sample rate can carry.
+    func energies(of samples: [Float]) -> [Double?] {
+        bands.map { waves in
+            guard !waves.isEmpty, !samples.isEmpty else { return nil }
+            let power = waves.reduce(0.0) { partial, wave in
+                let real = Double(Self.dotProduct(samples, wave.cosine))
+                let imaginary = Double(Self.dotProduct(samples, wave.sine))
+                return partial + real * real + imaginary * imaginary
+            }
+            let scale = 2 / Double(samples.count)
+            return power * scale * scale / Double(waves.count)
+        }
+    }
+
+    private static func dotProduct(_ samples: [Float], _ wave: [Float]) -> Float {
+        var result: Float = 0
+        vDSP_dotpr(samples, 1, wave, 1, &result, vDSP_Length(samples.count))
+        return result
     }
 }

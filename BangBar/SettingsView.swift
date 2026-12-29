@@ -118,7 +118,7 @@ struct SettingsView: View {
         .onAppear {
             loadWidgetOrder()
             loadWidgetPages()
-            dayPlans.reload()
+            dayPlans.syncFromStorageIfChanged()
         }
         .onChange(of: widgetOrderRaw) { _, _ in
             loadWidgetOrder()
@@ -129,7 +129,7 @@ struct SettingsView: View {
         .onReceive(NotificationCenter.default.publisher(for: .bangBarSettingsWillOpen)) { _ in
             selectedSettingsTab = .widgets
             selectedWidgetTab = .general
-            dayPlans.reload()
+            dayPlans.syncFromStorageIfChanged()
         }
     }
 

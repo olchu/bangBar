@@ -34,7 +34,7 @@ enum RepeatMode: String {
 
 private nonisolated extension MusicPlayer {
     var isRunning: Bool {
-        NSWorkspace.shared.runningApplications.contains { $0.bundleIdentifier == bundleIdentifier }
+        !NSRunningApplication.runningApplications(withBundleIdentifier: bundleIdentifier).isEmpty
     }
 
     /// Posted by the player on play, pause, and track changes, so polling is only a fallback.
@@ -304,6 +304,11 @@ final class LiveAudioLevels: ObservableObject {
     }
 }
 
+/// Separate from the service, so a second of playback re-renders only the progress bar.
+final class PlaybackPosition: ObservableObject {
+    @Published fileprivate(set) var seconds: Double = 0
+}
+
 final class NowPlayingService: NSObject, ObservableObject {
     private static let logger = Logger(subsystem: "BangBar", category: "NowPlaying")
     private static let visiblePollInterval: TimeInterval = 10
@@ -326,6 +331,8 @@ final class NowPlayingService: NSObject, ObservableObject {
     @Published private(set) var audioApp: AudioApp?
     /// Separate from `info` so visualizer ticks do not re-render every observer of the service.
     let audioLevels = LiveAudioLevels()
+    /// Ahead of `info.position`, which only follows polls and commands.
+    let playbackPosition = PlaybackPosition()
 
     var isCurrentlyPlaying: Bool {
         isAvailable && info.isPlaying
@@ -645,6 +652,7 @@ final class NowPlayingService: NSObject, ObservableObject {
         let available = app != nil || playerInfo != nil
         if isAvailable != available { isAvailable = available }
         if info != next { info = next }
+        if playbackPosition.seconds != next.position { playbackPosition.seconds = next.position }
         updateAudioLevelMonitoring()
         updatePollTimer()
     }
@@ -827,7 +835,7 @@ final class NowPlayingService: NSObject, ObservableObject {
             guard let self, let player = self.playerInfo, player.isPlaying, player.duration > 0 else { return }
             let position = min(player.position + 1, player.duration)
             self.playerInfo?.position = position
-            self.info.position = position
+            self.playbackPosition.seconds = position
         }
         timer.tolerance = 0.1
         RunLoop.main.add(timer, forMode: .common)

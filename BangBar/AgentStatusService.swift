@@ -202,9 +202,7 @@ nonisolated final class AgentEventReader: @unchecked Sendable {
             log.offset += UInt64(lastNewline - data.startIndex + 1)
 
             let sessionID = URL(fileURLWithPath: path).deletingPathExtension().lastPathComponent
-            let events = String(decoding: data[..<lastNewline], as: UTF8.self).split(separator: "\n").compactMap {
-                AgentSessions.codexEvent(fromLine: $0, sessionID: sessionID, cwd: log.cwd)
-            }
+            let events = AgentSessions.codexEvents(in: data[..<lastNewline], sessionID: sessionID, cwd: log.cwd)
             if isNew {
                 if let last = events.last { deliver([last], false) }
             } else if !events.isEmpty {

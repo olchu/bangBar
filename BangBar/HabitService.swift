@@ -55,7 +55,9 @@ final class HabitService: ObservableObject {
     static let shared = HabitService()
 
     @Published private(set) var habits: [HabitDefinition] = []
-    @Published private(set) var records: [String: HabitDayRecord] = [:]
+    @Published private(set) var records: [String: HabitDayRecord] = [:] {
+        didSet { recentCompletionsCache = nil }
+    }
     @Published private(set) var currentDay = ""
 
     private struct StoredData: Codable {
@@ -70,6 +72,70 @@ final class HabitService: ObservableObject {
     private let defaults: UserDefaults
     private let calendar = Calendar.autoupdatingCurrent
     private var cancellables: Set<AnyCancellable> = []
+    private var recentDaysCache: RecentDays? {
+        didSet { recentCompletionsCache = nil }
+    }
+    private var recentCompletionsCache: [Set<UUID>]?
+
+    /// The retained days up to today, newest first, with their record keys. Views ask for the same days hundreds of
+    /// times per render, and calendar arithmetic is most of the cost.
+    private struct RecentDays {
+        let calendar: Calendar
+        let today: Date
+        let tomorrow: Date
+        let dates: [Date]
+        let keys: [String]
+        let keyByDate: [Date: String]
+
+        init?(now: Date, count: Int, calendar current: Calendar) {
+            // A fixed copy: the autoupdating calendar always equals itself, so it could not tell that the time zone changed.
+            var calendar = Calendar(identifier: current.identifier)
+            calendar.timeZone = TimeZone(identifier: current.timeZone.identifier) ?? current.timeZone
+            let today = calendar.startOfDay(for: now)
+            guard let tomorrow = calendar.date(byAdding: .day, value: 1, to: today) else { return nil }
+            let dates = (0..<count).compactMap { calendar.date(byAdding: .day, value: -$0, to: today) }
+            self.calendar = calendar
+            self.today = today
+            self.tomorrow = tomorrow
+            self.dates = dates
+            keys = dates.map { DayIdentifier.string(for: $0, calendar: calendar) }
+            keyByDate = Dictionary(zip(dates, keys)) { first, _ in first }
+        }
+
+        func isValid(for now: Date, calendar current: Calendar) -> Bool {
+            now >= today && now < tomorrow
+                && calendar.identifier == current.identifier && calendar.timeZone.identifier == current.timeZone.identifier
+        }
+    }
+
+    private func recentDays(now: Date) -> RecentDays? {
+        if let recentDaysCache, recentDaysCache.isValid(for: now, calendar: calendar) { return recentDaysCache }
+        recentDaysCache = RecentDays(now: now, count: Self.retentionDays, calendar: calendar)
+        return recentDaysCache
+    }
+
+    /// The habits completed on each of the retained days, newest first, with the days' keys.
+    private func recentCompletions(now: Date) -> (keys: [String], completed: [Set<UUID>]) {
+        guard let days = recentDays(now: now) else { return ([], []) }
+        if let recentCompletionsCache { return (days.keys, recentCompletionsCache) }
+        let completed = days.keys.map { records[$0]?.completedHabitIDs ?? [] }
+        recentCompletionsCache = completed
+        return (days.keys, completed)
+    }
+
+    private func key(for date: Date) -> String {
+        recentDays(now: Date())?.keyByDate[date] ?? DayIdentifier.string(for: date, calendar: calendar)
+    }
+
+    /// Newest first.
+    private func recentKeys(count: Int, now: Date) -> ArraySlice<String> {
+        if count <= Self.retentionDays, let days = recentDays(now: now) { return days.keys.prefix(count) }
+        return datesEndingToday(count: count, now: now).map { DayIdentifier.string(for: $0, calendar: calendar) }[...]
+    }
+
+    private func isCompleted(_ habit: HabitDefinition, onDay day: String) -> Bool {
+        records[day]?.completedHabitIDs.contains(habit.id) == true
+    }
 
     init(defaults: UserDefaults = .standard) {
         self.defaults = defaults
@@ -164,9 +230,9 @@ final class HabitService: ObservableObject {
     }
 
     func dayState(for habit: HabitDefinition, on date: Date) -> HabitDayState {
-        let day = DayIdentifier.string(for: date, calendar: calendar)
+        let day = key(for: date)
         guard day >= habit.creationDay, day <= currentDay else { return .ineligible }
-        return records[day]?.completedHabitIDs.contains(habit.id) == true ? .complete : .incomplete
+        return isCompleted(habit, onDay: day) ? .complete : .incomplete
     }
 
     func toggle(_ habit: HabitDefinition, on date: Date, now: Date = Date()) {
@@ -206,15 +272,10 @@ final class HabitService: ObservableObject {
         var completed = 0
         var eligible = 0
 
-        for date in datesEndingToday(count: days, now: now) {
-            let day = DayIdentifier.string(for: date, calendar: calendar)
-            let eligibleHabits = habits.filter { $0.creationDay <= day }
-            eligible += eligibleHabits.count
-            completed += eligibleHabits.reduce(into: 0) { count, habit in
-                if records[day]?.completedHabitIDs.contains(habit.id) == true {
-                    count += 1
-                }
-            }
+        for day in recentKeys(count: days, now: now) {
+            let counts = completionCounts(onDay: day)
+            completed += counts.completed
+            eligible += counts.eligible
         }
 
         return HabitCompletionSummary(completedCount: completed, eligibleCount: eligible)
@@ -229,9 +290,9 @@ final class HabitService: ObservableObject {
     }
 
     func daySummary(for date: Date, now: Date = Date()) -> HabitDaySummary {
-        let day = DayIdentifier.string(for: date, calendar: calendar)
-        let today = calendar.startOfDay(for: now)
-        guard calendar.startOfDay(for: date) <= today else {
+        let days = recentDays(now: now)
+        let day = days?.keyByDate[date] ?? DayIdentifier.string(for: date, calendar: calendar)
+        guard day <= days?.keys.first ?? DayIdentifier.string(for: now, calendar: calendar) else {
             return HabitDaySummary(
                 day: day,
                 date: date,
@@ -240,18 +301,24 @@ final class HabitService: ObservableObject {
             )
         }
 
-        let eligibleHabits = habits.filter { $0.creationDay <= day }
-        let completed = eligibleHabits.reduce(into: 0) { count, habit in
-            if records[day]?.completedHabitIDs.contains(habit.id) == true {
-                count += 1
-            }
-        }
+        let counts = completionCounts(onDay: day)
         return HabitDaySummary(
             day: day,
             date: date,
-            completedCount: completed,
-            eligibleCount: eligibleHabits.count
+            completedCount: counts.completed,
+            eligibleCount: counts.eligible
         )
+    }
+
+    private func completionCounts(onDay day: String) -> (completed: Int, eligible: Int) {
+        let completedIDs = records[day]?.completedHabitIDs ?? []
+        var completed = 0
+        var eligible = 0
+        for habit in habits where habit.creationDay <= day {
+            eligible += 1
+            if completedIDs.contains(habit.id) { completed += 1 }
+        }
+        return (completed, eligible)
     }
 
     static func normalizedTitle(_ title: String) -> String {
@@ -259,51 +326,38 @@ final class HabitService: ObservableObject {
     }
 
     private func completionRate(for habit: HabitDefinition, days: Int, now: Date) -> Double {
-        let eligibleDays = datesEndingToday(count: days, now: now).filter {
-            DayIdentifier.string(for: $0, calendar: calendar) >= habit.creationDay
-        }
+        let eligibleDays = recentKeys(count: days, now: now).filter { $0 >= habit.creationDay }
         guard !eligibleDays.isEmpty else { return 0 }
 
-        let completed = eligibleDays.reduce(into: 0) { count, date in
-            let day = DayIdentifier.string(for: date, calendar: calendar)
-            if records[day]?.completedHabitIDs.contains(habit.id) == true {
-                count += 1
-            }
-        }
+        let completed = eligibleDays.count { isCompleted(habit, onDay: $0) }
         return Double(completed) / Double(eligibleDays.count)
     }
 
     func currentStreak(for habit: HabitDefinition, now: Date = Date()) -> Int {
-        let today = calendar.startOfDay(for: now)
-        let todayKey = DayIdentifier.string(for: today, calendar: calendar)
-        let todayComplete = records[todayKey]?.completedHabitIDs.contains(habit.id) == true
-        var cursor = todayComplete ? today : calendar.date(byAdding: .day, value: -1, to: today) ?? today
+        // Records older than the retained days are pruned, so no streak reaches past them.
+        let days = recentCompletions(now: now)
         var streak = 0
-
-        while true {
-            let day = DayIdentifier.string(for: cursor, calendar: calendar)
-            guard day >= habit.creationDay,
-                  records[day]?.completedHabitIDs.contains(habit.id) == true else {
-                return streak
+        for (index, day) in days.keys.enumerated() {
+            guard day >= habit.creationDay else { break }
+            if days.completed[index].contains(habit.id) {
+                streak += 1
+            } else if index > 0 {
+                // Today does not break the streak until it is over.
+                break
             }
-            streak += 1
-            guard let previous = calendar.date(byAdding: .day, value: -1, to: cursor) else {
-                return streak
-            }
-            cursor = previous
         }
+        return streak
     }
 
     private func bestStreak(for habit: HabitDefinition, now: Date) -> Int {
-        let dates = datesEndingToday(count: Self.retentionDays, now: now).reversed()
+        let days = recentCompletions(now: now)
         var best = 0
         var current = 0
 
-        for date in dates {
-            let day = DayIdentifier.string(for: date, calendar: calendar)
-            guard day >= habit.creationDay else { continue }
+        for (index, day) in days.keys.enumerated() {
+            guard day >= habit.creationDay else { break }
 
-            if records[day]?.completedHabitIDs.contains(habit.id) == true {
+            if days.completed[index].contains(habit.id) {
                 current += 1
                 best = max(best, current)
             } else {
@@ -316,6 +370,7 @@ final class HabitService: ObservableObject {
     /// Newest first.
     func datesEndingToday(count: Int, now: Date = Date()) -> [Date] {
         guard count > 0 else { return [] }
+        if count <= Self.retentionDays, let days = recentDays(now: now) { return Array(days.dates.prefix(count)) }
         let today = calendar.startOfDay(for: now)
         return (0..<count).compactMap {
             calendar.date(byAdding: .day, value: -$0, to: today)
@@ -337,11 +392,10 @@ final class HabitService: ObservableObject {
             return
         }
         let cutoff = DayIdentifier.string(for: cutoffDate, calendar: calendar)
-        let originalCount = records.count
-        records = records.filter { $0.key >= cutoff }
-        if records.count != originalCount {
-            persist()
-        }
+        let kept = records.filter { $0.key >= cutoff }
+        guard kept.count != records.count else { return }
+        records = kept
+        persist()
     }
 
     private func load() {

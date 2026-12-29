@@ -1,5 +1,6 @@
 import CoreGraphics
 import Foundation
+import os
 
 /// Follows the album playing in Yandex Music. A track change shows up first in the app's HTTP cache, where it stores
 /// the new album's cover in two sizes at once, and about 10 s later in its play log, which then repeats the current
@@ -84,16 +85,14 @@ nonisolated enum YandexMusicArtwork {
     static func latestCoverPair() -> (albumID: String, date: Date)? {
         var sizes: [String: Set<String>] = [:]
         var newest: [String: Date] = [:]
-        let cutoff = Date().addingTimeInterval(-coverPairWindow)
-        for entry in files(in: cacheDirectory, withExtension: nil) {
-            guard let date = modificationDate(of: entry), date > cutoff else { break }
-            guard let text = head(of: entry),
+        for entry in cacheEntries(modifiedAfter: Date().addingTimeInterval(-coverPairWindow)) {
+            guard let text = cacheKey(of: entry.name, containing: ".a."),
                   let match = coverKeyPattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
                   let albumRange = Range(match.range(at: 1), in: text),
                   let sizeRange = Range(match.range(at: 2), in: text) else { continue }
             let album = String(text[albumRange])
             sizes[album, default: []].insert(String(text[sizeRange]))
-            newest[album] = max(newest[album] ?? .distantPast, date)
+            newest[album] = max(newest[album] ?? .distantPast, entry.date)
         }
         return newest
             .filter { coverPairSizes.isSubset(of: sizes[$0.key] ?? []) }
@@ -113,21 +112,64 @@ nonisolated enum YandexMusicArtwork {
         guard let pattern = try? NSRegularExpression(
             pattern: #"https://avatars\.yandex\.net/get-music-content/\d+/[0-9a-f]+\.a\.\#(albumID)-\d+/"#
         ) else { return nil }
-        for entry in files(in: cacheDirectory, withExtension: nil) {
-            guard let text = head(of: entry),
-                  let match = pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
-                  let range = Range(match.range, in: text) else { continue }
-            return String(text[range])
+        // Thousands of small files: opening them takes nearly all the time, so batches are read in parallel.
+        let entries = cacheEntries(modifiedAfter: .distantPast)
+        let batchSize = 512
+        for batchStart in stride(from: 0, to: entries.count, by: batchSize) {
+            let batch = entries[batchStart..<min(batchStart + batchSize, entries.count)]
+            let bases = OSAllocatedUnfairLock(initialState: [Int: String]())
+            let stripes = 8
+            DispatchQueue.concurrentPerform(iterations: stripes) { stripe in
+                for index in stride(from: batch.startIndex + stripe, to: batch.endIndex, by: stripes) {
+                    guard let text = cacheKey(of: batch[index].name, containing: ".a.\(albumID)-"),
+                          let match = pattern.firstMatch(in: text, range: NSRange(text.startIndex..., in: text)),
+                          let range = Range(match.range, in: text) else { continue }
+                    bases.withLock { $0[index] = String(text[range]) }
+                    return
+                }
+            }
+            if let newest = bases.withLock({ $0.min { $0.key < $1.key } }) { return newest.value }
         }
         return nil
     }
 
-    /// Newest first, so the current play and the latest cached cover are found without reading everything.
-    private static func files(in directory: URL, withExtension pathExtension: String?) -> [URL] {
+    /// Cache files, newest first. Plain `stat` calls: URL resource values cost several times more over thousands of files.
+    private static func cacheEntries(modifiedAfter cutoff: Date) -> [(name: String, date: Date)] {
+        guard let directory = opendir(cacheDirectory.path) else { return [] }
+        defer { closedir(directory) }
+        let descriptor = dirfd(directory)
+        let cutoff = cutoff.timeIntervalSince1970
+        var entries: [(name: String, date: Date)] = []
+        while let entry = readdir(directory) {
+            var info = stat()
+            let name = UnsafeRawPointer(entry).advanced(by: MemoryLayout<dirent>.offset(of: \.d_name)!)
+                .assumingMemoryBound(to: CChar.self)
+            guard fstatat(descriptor, name, &info, AT_SYMLINK_NOFOLLOW) == 0, info.st_mode & S_IFMT == S_IFREG else { continue }
+            let modified = Double(info.st_mtimespec.tv_sec) + Double(info.st_mtimespec.tv_nsec) / 1_000_000_000
+            guard modified > cutoff else { continue }
+            entries.append((String(cString: name), Date(timeIntervalSince1970: modified)))
+        }
+        return entries.sorted { $0.date > $1.date }
+    }
+
+    /// The start of a cache entry, where its key, the URL it stores, is; nil unless it contains `marker`.
+    private static func cacheKey(of name: String, containing marker: String) -> String? {
+        let descriptor = open(cacheDirectory.path + "/" + name, O_RDONLY | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil }
+        defer { close(descriptor) }
+        return withUnsafeTemporaryAllocation(byteCount: cacheKeyBytes, alignment: 1) { buffer in
+            let count = read(descriptor, buffer.baseAddress, cacheKeyBytes)
+            guard count > 0, memmem(buffer.baseAddress!, count, marker, marker.utf8.count) != nil else { return nil }
+            return String(data: Data(buffer.prefix(count)), encoding: .isoLatin1)
+        }
+    }
+
+    /// Newest first, so the current play is found without reading everything.
+    private static func files(in directory: URL, withExtension pathExtension: String) -> [URL] {
         let keys: [URLResourceKey] = [.contentModificationDateKey, .isRegularFileKey]
         let urls = (try? FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: keys)) ?? []
         return urls
-            .filter { pathExtension == nil || $0.pathExtension == pathExtension }
+            .filter { $0.pathExtension == pathExtension }
             .compactMap { url -> (URL, Date)? in
                 guard let values = try? url.resourceValues(forKeys: Set(keys)), values.isRegularFile == true else { return nil }
                 return (url, values.contentModificationDate ?? .distantPast)
@@ -138,14 +180,6 @@ nonisolated enum YandexMusicArtwork {
 
     private static func modificationDate(of url: URL) -> Date? {
         try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
-    }
-
-    /// A cache entry starts with its key, the URL it stores.
-    private static func head(of url: URL) -> String? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: cacheKeyBytes) else { return nil }
-        return String(data: data, encoding: .isoLatin1)
     }
 
     /// Latin-1 keeps every byte as one character, so ASCII markers inside the binary format stay intact.

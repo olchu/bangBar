@@ -66,6 +66,53 @@ struct DayPlanServiceTests {
         expect(service.items.contains { $0.id == shared?.id }, "another copy saving later keeps the new plan")
         expect(service.items.first { $0.id == shared?.id }?.date == "2026-12-25", "the new plan keeps its future day")
         print("PASS: two writers")
+
+        testMerging(clock: clock, makeService: makeService, storageURL: storageURL)
+    }
+
+    @MainActor
+    static func testMerging(clock: Clock, makeService: () -> DayPlanService, storageURL: URL) {
+        try? FileManager.default.removeItem(at: storageURL)
+        let service = makeService()
+        let call = service.addPlan(title: "Call", date: clock.now)!
+        let doomed = service.addPlan(title: "Doomed", date: clock.now)!
+        let beforeChanges = try! Data(contentsOf: storageURL)
+        clock.now += 60
+        service.togglePlanCompletion(call)
+        service.deletePlan(doomed)
+        let afterChanges = try! Data(contentsOf: storageURL)
+
+        // The other Mac saves the copy it had before the plan was completed here.
+        clock.advance(days: 1)
+        try? beforeChanges.write(to: storageURL)
+        service.refreshDay()
+        expect(service.items.map(\.isCompleted) == [true], "a stale copy does not reopen a completed plan or bring back a deleted one")
+        expect(makeService().items.map(\.isCompleted) == [true], "the change is saved again")
+
+        let decoder = JSONDecoder()
+        let old = try! decoder.decode(DayPlanData.self, from: beforeChanges)
+        let new = try! decoder.decode(DayPlanData.self, from: afterChanges)
+        expect(old.merging(new).items == new.items && new.merging(old).items == new.items, "copies merge the same both ways")
+
+        clock.now += 60
+        service.togglePlanCompletion(service.items[0])
+        expect(makeService().items.map(\.isCompleted) == [false], "a plan can be reopened")
+
+        var legacyOpen = old
+        legacyOpen.deleted = nil
+        for index in legacyOpen.items.indices { legacyOpen.items[index].modifiedAt = nil }
+        var legacyDone = legacyOpen
+        legacyDone.items[0].isCompleted = true
+        legacyDone.items.append(DayPlanItem(id: UUID(), title: "Long gone", date: "2026-01-01"))
+        let merged = legacyOpen.merging(legacyDone)
+        expect(merged.items.map(\.isCompleted) == [true, false], "without change dates a completed plan stays completed")
+
+        let written = try? Data(contentsOf: storageURL)
+        clock.advance(days: 1)
+        service.refreshDay()
+        expect(service.todaysItems.count == 1, "an open plan moves to the new day")
+        expect(written == (try? Data(contentsOf: storageURL)), "moving to a new day does not save the file")
+        print("PASS: copies from two Macs")
     }
 
     static func expect(_ condition: Bool, _ message: String) {
@@ -75,7 +122,7 @@ struct DayPlanServiceTests {
     }
 }
 
-private final class Clock {
+final class Clock {
     let calendar: Calendar
     var now = Date()
 

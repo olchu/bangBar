@@ -4,92 +4,6 @@ import CryptoKit
 import ImageIO
 import UniformTypeIdentifiers
 
-enum ClipboardItemKind: String, Codable {
-    case text
-    case image
-}
-
-struct ClipboardHistoryItem: Identifiable, Codable, Equatable {
-    let id: UUID
-    let kind: ClipboardItemKind
-    let payload: String
-    let contentHash: String
-    let byteCount: Int
-    let createdAt: Date
-    let groupID: UUID?
-    var isPinned: Bool
-
-    private enum CodingKeys: String, CodingKey {
-        case id, kind, payload, contentHash, byteCount, createdAt, groupID, isPinned
-    }
-
-    init(
-        id: UUID,
-        kind: ClipboardItemKind,
-        payload: String,
-        contentHash: String,
-        byteCount: Int,
-        createdAt: Date,
-        groupID: UUID?,
-        isPinned: Bool = false
-    ) {
-        self.id = id
-        self.kind = kind
-        self.payload = payload
-        self.contentHash = contentHash
-        self.byteCount = byteCount
-        self.createdAt = createdAt
-        self.groupID = groupID
-        self.isPinned = isPinned
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        id = try container.decode(UUID.self, forKey: .id)
-        kind = try container.decode(ClipboardItemKind.self, forKey: .kind)
-        payload = try container.decode(String.self, forKey: .payload)
-        contentHash = try container.decode(String.self, forKey: .contentHash)
-        byteCount = try container.decode(Int.self, forKey: .byteCount)
-        createdAt = try container.decode(Date.self, forKey: .createdAt)
-        groupID = try container.decodeIfPresent(UUID.self, forKey: .groupID)
-        isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
-    }
-
-    var text: String? {
-        kind == .text ? payload : nil
-    }
-
-    var imageFileName: String? {
-        kind == .image ? payload : nil
-    }
-}
-
-struct ClipboardImageGroup: Identifiable, Codable, Equatable {
-    let id: UUID
-    var name: String
-    let createdAt: Date
-    var isPinned: Bool
-
-    private enum CodingKeys: String, CodingKey {
-        case id, name, createdAt, isPinned
-    }
-
-    init(id: UUID, name: String, createdAt: Date, isPinned: Bool = false) {
-        self.id = id
-        self.name = name
-        self.createdAt = createdAt
-        self.isPinned = isPinned
-    }
-
-    init(from decoder: Decoder) throws {
-        let container = try decoder.container(keyedBy: CodingKeys.self)
-        id = try container.decode(UUID.self, forKey: .id)
-        name = try container.decode(String.self, forKey: .name)
-        createdAt = try container.decode(Date.self, forKey: .createdAt)
-        isPinned = try container.decodeIfPresent(Bool.self, forKey: .isPinned) ?? false
-    }
-}
-
 private struct LegacyClipboardHistoryItem: Codable {
     let id: UUID
     let kind: ClipboardItemKind
@@ -117,9 +31,9 @@ final class ClipboardHistoryService: ObservableObject {
     private let pasteboard: NSPasteboard
     private let rootDirectory: URL
     private let imagesDirectory: URL
-    private let indexURL: URL
+    private let thumbnailStore: ClipboardThumbnailStore
+    private let indexStore: ClipboardIndexStore
     private let legacyIndexURL: URL
-    private let groupsURL: URL
     private let thumbnailCache = NSCache<NSString, NSImage>()
     private let imageProcessingQueue = DispatchQueue(
         label: "BangBar.ClipboardImageProcessing",
@@ -129,6 +43,7 @@ final class ClipboardHistoryService: ObservableObject {
     /// queue so a read is not delayed behind encoding while the pasteboard moves on and the content is lost.
     private let persistenceQueue = DispatchQueue(label: "BangBar.ClipboardPersistence", qos: .utility)
     private var pendingSave: DispatchWorkItem?
+    private var pendingSaveRewrites = false
     private var terminationObserver: NSObjectProtocol?
     private var timer: Timer?
     private var settingsObserver: AnyCancellable?
@@ -180,9 +95,12 @@ final class ClipboardHistoryService: ObservableObject {
         let bangBarDirectory = applicationSupport.appendingPathComponent("BangBar", isDirectory: true)
         rootDirectory = bangBarDirectory.appendingPathComponent("ClipboardHistory", isDirectory: true)
         imagesDirectory = rootDirectory.appendingPathComponent("Images", isDirectory: true)
-        indexURL = rootDirectory.appendingPathComponent("index.json")
+        thumbnailStore = ClipboardThumbnailStore(
+            imagesDirectory: imagesDirectory,
+            thumbnailsDirectory: rootDirectory.appendingPathComponent("Thumbnails", isDirectory: true)
+        )
+        indexStore = ClipboardIndexStore(directory: rootDirectory)
         legacyIndexURL = bangBarDirectory.appendingPathComponent("clipboard-history.json")
-        groupsURL = rootDirectory.appendingPathComponent("groups.json")
 
         thumbnailCache.countLimit = 40
         thumbnailCache.totalCostLimit = 32 * 1_024 * 1_024
@@ -214,14 +132,19 @@ final class ClipboardHistoryService: ObservableObject {
         thumbnailCache.removeAllObjects()
     }
 
-    func thumbnail(for item: ClipboardHistoryItem) -> NSImage? {
+    func cachedThumbnail(for item: ClipboardHistoryItem) -> NSImage? {
+        item.imageFileName.flatMap { thumbnailCache.object(forKey: $0 as NSString) }
+    }
+
+    func thumbnail(for item: ClipboardHistoryItem) async -> NSImage? {
         guard let fileName = item.imageFileName else { return nil }
         let key = fileName as NSString
         if let cached = thumbnailCache.object(forKey: key) {
             return cached
         }
 
-        guard let cgImage = ImageThumbnail.make(contentsOf: imagesDirectory.appendingPathComponent(fileName)) else {
+        let store = thumbnailStore
+        guard let cgImage = await Task.detached(priority: .userInitiated, operation: { store.load(fileName) }).value else {
             return nil
         }
 
@@ -238,9 +161,17 @@ final class ClipboardHistoryService: ObservableObject {
             pasteboard.clearContents()
             pasteboard.setString(text, forType: .string)
         case .image:
-            guard let image = image(for: item) else { return }
-            pasteboard.clearContents()
-            pasteboard.writeObjects([image])
+            guard let fileName = item.imageFileName,
+                  let data = try? Data(contentsOf: imagesDirectory.appendingPathComponent(fileName)) else { return }
+            if PNGEncoding.isPNG(data) {
+                // macOS offers TIFF next to PNG by itself and converts only when an app asks for it.
+                pasteboard.clearContents()
+                pasteboard.setData(data, forType: .png)
+            } else {
+                guard let image = NSImage(data: data) else { return }
+                pasteboard.clearContents()
+                pasteboard.writeObjects([image])
+            }
         }
 
         lastChangeCount = pasteboard.changeCount
@@ -338,7 +269,7 @@ final class ClipboardHistoryService: ObservableObject {
         items.removeAll { $0.groupID == group.id }
         groups.removeAll { $0.id == group.id }
         refreshUsage()
-        scheduleSave()
+        scheduleSave(rewriting: true)
     }
 
     func remove(_ item: ClipboardHistoryItem) {
@@ -346,7 +277,7 @@ final class ClipboardHistoryService: ObservableObject {
         items.removeAll { $0.id == item.id }
         refreshUsage()
         removeEmptyGroups()
-        scheduleSave()
+        scheduleSave(rewriting: true)
     }
 
     func clear() {
@@ -363,7 +294,7 @@ final class ClipboardHistoryService: ObservableObject {
         let retainedGroupIDs = Set(items.compactMap(\.groupID))
         groups.removeAll { !$0.isPinned && !retainedGroupIDs.contains($0.id) }
         refreshUsage()
-        scheduleSave()
+        scheduleSave(rewriting: true)
     }
 
     private func startMonitoring() {
@@ -569,7 +500,9 @@ final class ClipboardHistoryService: ObservableObject {
     }
 
     private nonisolated static func dataHash(_ data: Data) -> String {
-        SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
+        let digits = Array("0123456789abcdef".utf8)
+        let hex = SHA256.hash(data: data).flatMap { [digits[Int($0 >> 4)], digits[Int($0 & 0xF)]] }
+        return String(decoding: hex, as: UTF8.self)
     }
 
     private func fileURLs(from pasteboard: NSPasteboard) -> [URL] {
@@ -604,6 +537,7 @@ final class ClipboardHistoryService: ObservableObject {
     /// dropped if it matches the last stable one.
     private func scheduleImageCapture(from source: ClipboardImageSource, fingerprintPayload: Data? = nil, groupID: UUID?) {
         let imagesDirectory = imagesDirectory
+        let thumbnailStore = thumbnailStore
         let maximumItemBytes = Self.maximumItemBytes
         let generation = imageCaptureGeneration
         let changeCount = lastChangeCount
@@ -642,6 +576,8 @@ final class ClipboardHistoryService: ObservableObject {
                     groupID: groupID
                 )
             }
+            // Off this queue, so the next capture does not wait for it.
+            DispatchQueue.global(qos: .utility).async { thumbnailStore.make(fileName) }
         }
     }
 
@@ -736,8 +672,7 @@ final class ClipboardHistoryService: ObservableObject {
     }
 
     private func load() {
-        if let data = try? Data(contentsOf: indexURL),
-           let decoded = try? JSONDecoder().decode([ClipboardHistoryItem].self, from: data) {
+        if let decoded = indexStore.load() {
             items = decoded.filter { item in
                 item.kind == .text || imageFileExists(for: item)
             }
@@ -747,10 +682,7 @@ final class ClipboardHistoryService: ObservableObject {
         } else {
             migrateLegacyHistory()
         }
-        if let data = try? Data(contentsOf: groupsURL),
-           let decodedGroups = try? JSONDecoder().decode([ClipboardImageGroup].self, from: data) {
-            groups = decodedGroups
-        }
+        groups = indexStore.loadGroups()
         removeEmptyGroups()
         enforceLimitsAndSave()
     }
@@ -779,10 +711,9 @@ final class ClipboardHistoryService: ObservableObject {
     }
 
     private func insertMigrated(kind: ClipboardItemKind, payload: String, data: Data, createdAt: Date) {
-        let hash = SHA256.hash(data: data).map { String(format: "%02x", $0) }.joined()
         items.insert(
             ClipboardHistoryItem(
-                id: UUID(), kind: kind, payload: payload, contentHash: hash,
+                id: UUID(), kind: kind, payload: payload, contentHash: Self.dataHash(data),
                 byteCount: data.count, createdAt: createdAt, groupID: nil
             ),
             at: 0
@@ -792,13 +723,12 @@ final class ClipboardHistoryService: ObservableObject {
     /// Only called once the index decoded: an unreadable index must not read as "no image is referenced".
     private func removeUnreferencedImages() {
         let referencedFileNames = Set(items.compactMap(\.imageFileName))
-        let imagesDirectory = imagesDirectory
+        let directories = [imagesDirectory, thumbnailStore.thumbnailsDirectory]
         persistenceQueue.async {
             let fileManager = FileManager.default
-            guard let files = try? fileManager.contentsOfDirectory(
-                at: imagesDirectory,
-                includingPropertiesForKeys: [.contentModificationDateKey]
-            ) else { return }
+            let files = directories.flatMap {
+                (try? fileManager.contentsOfDirectory(at: $0, includingPropertiesForKeys: [.contentModificationDateKey])) ?? []
+            }
             // A capture already running here, or in another copy of the app, may have written its image before indexing it.
             let cutoff = Date().addingTimeInterval(-60)
             for file in files where file.pathExtension == "png" && !referencedFileNames.contains(file.lastPathComponent) {
@@ -818,6 +748,7 @@ final class ClipboardHistoryService: ObservableObject {
         guard let fileName = item.imageFileName else { return }
         thumbnailCache.removeObject(forKey: fileName as NSString)
         try? FileManager.default.removeItem(at: imagesDirectory.appendingPathComponent(fileName))
+        thumbnailStore.remove(fileName)
     }
 
     private func refreshUsage() {
@@ -855,43 +786,51 @@ final class ClipboardHistoryService: ObservableObject {
 
     private func prepareDirectories() {
         do {
-            try FileManager.default.createDirectory(at: imagesDirectory, withIntermediateDirectories: true)
+            for directory in [imagesDirectory, thumbnailStore.thumbnailsDirectory] {
+                try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+            }
         } catch {
             NSLog("BangBar clipboard directory creation failed: %@", error.localizedDescription)
         }
     }
 
-    /// Coalesces bursts of changes into one write of both files, encoded off main; the serial queue keeps the last snapshot winning.
-    private func scheduleSave() {
+    /// Coalesces bursts of changes into one write, encoded off main; the serial queue keeps the last snapshot winning.
+    /// `rewriting` when the user removed something: it must be gone from the disk as well.
+    private func scheduleSave(rewriting: Bool = false) {
+        pendingSaveRewrites = pendingSaveRewrites || rewriting
         pendingSave?.cancel()
-        let save = makeSaveWork()
+        let save = DispatchWorkItem { [weak self] in
+            MainActor.assumeIsolated { self?.startPendingSave() }
+        }
         pendingSave = save
-        persistenceQueue.asyncAfter(deadline: .now() + 0.3, execute: save)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3, execute: save)
     }
 
+    private func startPendingSave() {
+        persistenceQueue.async(execute: makeSaveWork())
+    }
+
+    /// Also folds the journal into the index, the only file that older versions read.
     private func flushPendingSave() {
-        guard let pending = pendingSave else { return }
-        pending.cancel()
-        pendingSave = nil
+        pendingSave?.cancel()
+        pendingSaveRewrites = true
         persistenceQueue.sync(execute: makeSaveWork())
     }
 
     private func makeSaveWork() -> DispatchWorkItem {
+        pendingSave = nil
         let items = items
+        let rewriting = pendingSaveRewrites
+        pendingSaveRewrites = false
         let groups = groups
-        let indexURL = indexURL
-        let groupsURL = groupsURL
+        let indexStore = indexStore
         return DispatchWorkItem {
-            Self.write(items, to: indexURL)
-            Self.write(groups, to: groupsURL)
-        }
-    }
-
-    private nonisolated static func write<Value: Encodable>(_ value: Value, to url: URL) {
-        do {
-            try JSONEncoder().encode(value).write(to: url, options: .atomic)
-        } catch {
-            NSLog("BangBar clipboard %@ save failed: %@", url.lastPathComponent, error.localizedDescription)
+            do {
+                try indexStore.save(items, rewriting: rewriting)
+                try indexStore.save(groups)
+            } catch {
+                NSLog("BangBar clipboard save failed: %@", error.localizedDescription)
+            }
         }
     }
 }

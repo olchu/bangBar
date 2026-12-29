@@ -34,12 +34,12 @@ struct FileShelfServiceTests {
 
         let renamed = directory.appendingPathComponent("report-final.pdf")
         try? FileManager.default.moveItem(at: report, to: renamed)
-        shelf.pruneMissingFiles()
+        prune(shelf)
         expect(shelf.files.map(\.name) == ["photo.png", "report-final.pdf"], "a renamed file is still found")
         expect(shelf.url(for: shelf.files[1])?.lastPathComponent == "report-final.pdf", "the renamed file resolves")
 
         try? FileManager.default.removeItem(at: photo)
-        shelf.pruneMissingFiles()
+        prune(shelf)
         expect(shelf.files.map(\.name) == ["report-final.pdf"], "a deleted file leaves the shelf")
         print("PASS: moved and deleted files")
 
@@ -122,6 +122,16 @@ struct FileShelfServiceTests {
         detector.mouseMoved()
         expect(!detector.update(isNearPanel: true), "a card dragged out of the shelf does not make the next drag a file drag")
         print("PASS: drag detection")
+    }
+
+    @MainActor
+    static func prune(_ shelf: FileShelfService) {
+        var isFinished = false
+        Task {
+            await shelf.pruneMissingFiles()
+            isFinished = true
+        }
+        while !isFinished { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
     }
 
     static func expect(_ condition: Bool, _ message: String) {

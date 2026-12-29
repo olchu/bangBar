@@ -2,7 +2,7 @@ import AppKit
 import Combine
 import Foundation
 
-struct ShelfFile: Codable, Identifiable, Hashable {
+nonisolated struct ShelfFile: Codable, Identifiable, Hashable, Sendable {
     let id: UUID
     var bookmark: Data
     var name: String
@@ -75,24 +75,32 @@ final class FileShelfService: ObservableObject {
         persist()
     }
 
-    /// Drops files that no longer resolve and refreshes names and bookmarks of moved or renamed ones.
-    func pruneMissingFiles() {
-        var resolved: [UUID: URL] = [:]
+    /// Drops files that no longer resolve and refreshes names and bookmarks of moved or renamed ones. The files are
+    /// looked up off the main thread, so one on a slow disk does not hold the panel.
+    func pruneMissingFiles() async {
+        let checked = files
+        let current = await Task.detached(priority: .userInitiated) { checked.map(Self.locate) }.value
+        let results = Dictionary(uniqueKeysWithValues: zip(checked, current))
         let pruned = files.compactMap { file -> ShelfFile? in
-            guard let (url, isStale) = Self.resolve(file.bookmark),
-                  FileManager.default.fileExists(atPath: url.path) else { return nil }
-            resolved[file.id] = url
-            var updated = file
-            if isStale, let bookmark = try? url.bookmarkData() {
-                updated.bookmark = bookmark
-            }
-            updated.name = url.lastPathComponent
-            return updated
+            // Added or changed while the lookup ran.
+            guard let result = results[file] else { return file }
+            resolvedURLs[file.id] = result?.url
+            return result?.file
         }
-        resolvedURLs = resolved
         guard pruned != files else { return }
         files = pruned
         persist()
+    }
+
+    private nonisolated static func locate(_ file: ShelfFile) -> (file: ShelfFile, url: URL)? {
+        guard let (url, isStale) = resolve(file.bookmark),
+              FileManager.default.fileExists(atPath: url.path) else { return nil }
+        var updated = file
+        if isStale, let bookmark = try? url.bookmarkData() {
+            updated.bookmark = bookmark
+        }
+        updated.name = url.lastPathComponent
+        return (updated, url)
     }
 
     static func open(_ url: URL) {
@@ -121,7 +129,7 @@ final class FileShelfService: ObservableObject {
     }
 
     /// Never mounts a volume or shows UI: a file on an unplugged drive must not stall the panel.
-    private static func resolve(_ bookmark: Data) -> (url: URL, isStale: Bool)? {
+    private nonisolated static func resolve(_ bookmark: Data) -> (url: URL, isStale: Bool)? {
         var isStale = false
         guard let url = try? URL(
             resolvingBookmarkData: bookmark,

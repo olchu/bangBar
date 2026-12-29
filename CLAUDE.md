@@ -24,7 +24,7 @@ All planned features and widget specs are in **SPEC.md**. Before implementing an
 ## Architecture
 - `HoverPanel` — NSPanel subclass, manages show/hide animation and frame
 - `PanelState` — ObservableObject with `isExpanded` and `contentVisible`
-- `PanelContentView` — root SwiftUI view, hosts all widgets in an HStack
+- `PanelContentView` — the expanded panel's SwiftUI view, hosts all widgets in an HStack; `PanelBackdropView` under it draws the material and the compact strip
 - Each widget is a self-contained SwiftUI `View` struct
 - Each data service is a `final class` conforming to `ObservableObject`
 

@@ -8,8 +8,6 @@ struct NowPlayingWidget: View {
 
     @Environment(\.panelTheme.accent) private var accentColor
 
-    @State private var dragPosition: Double? = nil
-    @State private var barWidth: CGFloat = 0
     @State private var isArtworkHovered = false
 
     private var title: String {
@@ -71,46 +69,17 @@ struct NowPlayingWidget: View {
                 Spacer()
 
                 if service.info.duration > 0 {
-                    VStack(spacing: 3) {
-                        GeometryReader { geo in
-                            let displayPos = dragPosition ?? service.info.position
-                            ZStack(alignment: .leading) {
-                                Capsule()
-                                    .fill(Color.white.opacity(0.15))
-                                    .frame(width: geo.size.width, height: 3)
-                                Capsule()
-                                    .fill(accentColor)
-                                    .frame(width: geo.size.width * min(displayPos / service.info.duration, 1), height: 3)
+                    PlaybackProgress.placeholder
+                        .overlay {
+                            PanelIsland {
+                                PlaybackProgress(
+                                    position: service.playbackPosition,
+                                    duration: service.info.duration,
+                                    isActive: isActive,
+                                    seek: service.seek
+                                )
                             }
-                            .frame(maxWidth: .infinity, maxHeight: .infinity)
-                            .onAppear { barWidth = geo.size.width }
-                            .onChange(of: geo.size.width) { _, w in barWidth = w }
                         }
-                        .frame(height: 3)
-
-                        HStack {
-                            Text(formatTime(dragPosition ?? service.info.position))
-                            Spacer()
-                            Text(formatTime(service.info.duration))
-                        }
-                        .font(.system(size: 10, design: .monospaced))
-                        .foregroundColor(.white.opacity(0.4))
-                    }
-                    .contentShape(Rectangle())
-                    .gesture(
-                        DragGesture(minimumDistance: 0)
-                            .onChanged { value in
-                                guard barWidth > 0 else { return }
-                                let fraction = max(0, min(value.location.x / barWidth, 1))
-                                dragPosition = fraction * service.info.duration
-                            }
-                            .onEnded { value in
-                                guard barWidth > 0 else { return }
-                                let fraction = max(0, min(value.location.x / barWidth, 1))
-                                service.seek(to: fraction * service.info.duration)
-                                dragPosition = nil
-                            }
-                    )
                 }
 
                 HStack(spacing: 20) {
@@ -153,10 +122,77 @@ struct NowPlayingWidget: View {
         }
         .onChange(of: isActive) { _, isActive in
             service.setPositionUpdatesRequested(isActive)
+            // The view outlives the panel's closing, which can cut a hover short.
+            if !isActive { isArtworkHovered = false }
         }
         .onDisappear {
             service.setPositionUpdatesRequested(false)
         }
+    }
+}
+
+private struct PlaybackProgress: View {
+    private static let barHeight: CGFloat = 3
+    private static let spacing: CGFloat = 3
+    private static let timeFont = Font.system(size: 10, design: .monospaced)
+
+    @ObservedObject var position: PlaybackPosition
+    let duration: Double
+    let isActive: Bool
+    let seek: (Double) -> Void
+
+    @Environment(\.panelTheme.accent) private var accentColor
+    @State private var dragPosition: Double?
+
+    /// As tall as the progress itself, for the island that shows it.
+    static var placeholder: some View {
+        VStack(spacing: spacing) {
+            Color.clear.frame(height: barHeight)
+            Text("0:00").font(timeFont).hidden()
+        }
+        .accessibilityHidden(true)
+    }
+
+    var body: some View {
+        let shownPosition = dragPosition ?? position.seconds
+        GeometryReader { geo in
+            VStack(spacing: Self.spacing) {
+                ZStack(alignment: .leading) {
+                    Capsule()
+                        .fill(Color.white.opacity(0.15))
+                    Capsule()
+                        .fill(accentColor)
+                        .frame(width: geo.size.width * min(shownPosition / duration, 1))
+                }
+                .frame(height: Self.barHeight)
+
+                HStack {
+                    Text(formatTime(shownPosition))
+                    Spacer()
+                    Text(formatTime(duration))
+                }
+                .font(Self.timeFont)
+                .foregroundColor(.white.opacity(0.4))
+            }
+            .contentShape(Rectangle())
+            .gesture(
+                DragGesture(minimumDistance: 0)
+                    .onChanged { dragPosition = target(of: $0, width: geo.size.width) }
+                    .onEnded {
+                        if let target = target(of: $0, width: geo.size.width) { seek(target) }
+                        dragPosition = nil
+                    }
+            )
+        }
+        .onChange(of: isActive) { _, isActive in
+            // The view outlives the panel's closing, which can cut a drag short.
+            if !isActive { dragPosition = nil }
+        }
+    }
+
+    private func target(of drag: DragGesture.Value, width: CGFloat) -> Double? {
+        guard width > 0 else { return nil }
+        return max(0, min(drag.location.x / width, 1)) * duration
     }
 }
 
@@ -365,11 +401,16 @@ struct CompactNowPlayingWidget: View {
 
 struct ArtworkHeroView: View {
     @ObservedObject var service: NowPlayingService
-    let progress: CGFloat
-    let panelSize: CGSize
+    @ObservedObject var flight: ArtworkHeroFlight
 
     var body: some View {
-        let p = min(max(progress, 0), 1)
+        GeometryReader { geo in
+            artwork(in: geo.size)
+        }
+    }
+
+    private func artwork(in panelSize: CGSize) -> some View {
+        let p = min(max(flight.progress, 0), 1)
         let compactSize = PanelLayout.compactArtworkSize(forHeight: panelSize.height)
         let compactPadding = PanelLayout.compactHorizontalPadding
         let expandedSize: CGFloat = PanelLayout.nowPlayingArtworkSize
@@ -389,7 +430,7 @@ struct ArtworkHeroView: View {
         let frame = interpolate(from: startFrame, to: endFrame, progress: p)
         let cornerRadius = interpolate(from: PanelLayout.compactArtworkCornerRadius(forSize: compactSize), to: 12, progress: p)
 
-        artworkView
+        return artworkView
             .frame(width: frame.width, height: frame.height)
             .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
             .position(x: frame.midX, y: frame.midY)

@@ -136,9 +136,8 @@ struct ClipboardHistoryView: View {
                                     let groupItems = service.items(in: group)
                                     ClipboardGroupCard(
                                         group: group,
-                                        images: Array(groupItems.prefix(3)).compactMap {
-                                            service.thumbnail(for: $0)
-                                        },
+                                        previewItems: Array(groupItems.prefix(3)),
+                                        service: service,
                                         itemCount: groupItems.count,
                                         isCollecting: service.activeGroupID == group.id,
                                         onOpen: { selectedGroupID = group.id },
@@ -150,7 +149,7 @@ struct ClipboardHistoryView: View {
                                 case .image(let item):
                                     ClipboardHistoryCard(
                                         item: item,
-                                        image: service.thumbnail(for: item),
+                                        service: service,
                                         onOpen: { openImage(item) },
                                         onCopy: { service.copy(item) },
                                         onTogglePin: { service.togglePin(item) },
@@ -232,7 +231,7 @@ struct ClipboardHistoryView: View {
                     ForEach(service.items(in: group)) { item in
                         ClipboardHistoryCard(
                             item: item,
-                            image: service.thumbnail(for: item),
+                            service: service,
                             onOpen: { openImage(item) },
                             onCopy: { service.copy(item) },
                             onTogglePin: { service.togglePin(item) },
@@ -405,7 +404,8 @@ private struct ClipboardTextRow: View {
 
 private struct ClipboardGroupCard: View {
     let group: ClipboardImageGroup
-    let images: [NSImage]
+    let previewItems: [ClipboardHistoryItem]
+    let service: ClipboardHistoryService
     let itemCount: Int
     let isCollecting: Bool
     let onOpen: () -> Void
@@ -521,10 +521,8 @@ private struct ClipboardGroupCard: View {
 
     private var thumbnailStack: some View {
         ZStack {
-            ForEach(Array(images.enumerated()), id: \.offset) { index, image in
-                Image(nsImage: image)
-                    .resizable()
-                    .scaledToFill()
+            ForEach(Array(previewItems.enumerated()), id: \.offset) { index, item in
+                ClipboardThumbnail(item: item, service: service)
                     .frame(width: 60, height: 76)
                     .clipShape(.rect(cornerRadius: 7))
                     .overlay {
@@ -541,7 +539,7 @@ private struct ClipboardGroupCard: View {
 
 private struct ClipboardHistoryCard: View {
     let item: ClipboardHistoryItem
-    let image: NSImage?
+    let service: ClipboardHistoryService
     let onOpen: () -> Void
     let onCopy: () -> Void
     let onTogglePin: () -> Void
@@ -720,12 +718,8 @@ private struct ClipboardHistoryCard: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
                 .padding(9)
                 .padding(.bottom, 17)
-        } else if let image {
-            Image(nsImage: image)
-                .resizable()
-                .scaledToFill()
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .clipped()
+        } else {
+            ClipboardThumbnail(item: item, service: service)
                 .overlay(Color.black.opacity(0.12))
         }
     }

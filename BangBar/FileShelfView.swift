@@ -43,7 +43,7 @@ struct FileShelfView: View {
         .onDrop(of: FileShelfImporter.acceptedTypes, isTargeted: $isShelfTargeted) { providers in
             importDrop(providers, into: service.importsDirectory, then: service.add)
         }
-        .onAppear(perform: service.pruneMissingFiles)
+        .task { await service.pruneMissingFiles() }
     }
 
     private var dropTiles: some View {
